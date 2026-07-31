@@ -3,8 +3,8 @@
 
 AGE is not available in testcontainers Postgres (postgres:16). We mock the
 AGE cypher query execution inside BridgeNodeDetector.compute while letting
-all other DB operations (keyword_counts queries, bridge_node_scores upsert,
-velocity_scores upsert) run against live Postgres.
+all other DB operations (concept_mentions queries, bridge_node_scores upsert,
+velocity_scores writes) run against live Postgres.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from sqlalchemy.pool import NullPool
 from testcontainers.postgres import PostgresContainer
 
 from app.analytics.velocity_tracker import VelocityTracker
-from app.core.models import Base, BridgeNodeScore, KeywordCount, VelocityScore
+from app.core.models import Base, BridgeNodeScore, ConceptMention, VelocityScore
 from app.graph.bridge_node_detector import BridgeNodeDetector
 from app.graph.schemas import BridgeNodeResult
 
@@ -100,16 +100,24 @@ def graph_analysis_db(_loop):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _seed_keyword_counts(loop, sf, concept: str, counts: list[int]) -> None:
+def _seed_concept_mentions(loop, sf, concept: str, counts: list[int]) -> None:
+    """Seed `counts[i]` distinct papers mentioning `concept` in consecutive weeks.
+
+    VelocityTracker reads `concept_mentions`, not `keyword_counts` — the latter holds
+    TF-IDF unigrams and could never represent a multi-word concept. Weeks start on
+    Mondays so they line up with `date_trunc('week', ...)`.
+    """
     async def _run():
         async with sf() as session:
-            for i, count in enumerate(counts):
-                session.add(KeywordCount(
-                    keyword=concept,
-                    category="cs.AI",
-                    count=count,
-                    window_date=datetime(2024, 1, 7 * (i + 1), tzinfo=UTC),
-                ))
+            for week, count in enumerate(counts):
+                published = datetime(2024, 1, 1 + 7 * week, tzinfo=UTC)
+                for i in range(count):
+                    session.add(ConceptMention(
+                        arxiv_id=f"{concept[:6]}-{week}-{i}",
+                        concept_raw=concept,
+                        concept_key=concept,
+                        published_at=published,
+                    ))
             await session.commit()
 
     loop.run_until_complete(_run())
@@ -243,7 +251,7 @@ def test_velocity_tracker_writes_velocity_scores(graph_analysis_db) -> None:
         (_CONCEPT_B, [5, 15, 30]),
         (_CONCEPT_C, [2, 8, 18]),
     ]:
-        _seed_keyword_counts(loop, sf, concept, counts)
+        _seed_concept_mentions(loop, sf, concept, counts)
 
     async def _run():
         async with sf() as session:

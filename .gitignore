@@ -98,14 +98,12 @@ airflow/plugins/__pycache__/
 # =============================================================
 # Others
 # =============================================================
-CLAUDE.md
 prompts/
 instruction_docs/
 metrics.md
 v2.md
 snapshots/
 backups/
-ARIS_PLAN.md
 PRD.md
 Technical_Report.md
 diagram.html

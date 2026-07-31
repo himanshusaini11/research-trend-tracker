@@ -5,7 +5,7 @@ from typing import Literal
 
 import uuid
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -167,6 +167,62 @@ class PaperAuthor(Base):
         UniqueConstraint("paper_id", "author_id", name="uq_paper_authors_paper_author"),
         Index("ix_paper_authors_paper_id", "paper_id"),
         Index("ix_paper_authors_author_id", "author_id"),
+    )
+
+
+class ConceptMention(Base):
+    """Materialised (paper, concept) pairs lifted out of the AGE MENTIONS edges.
+
+    Track 0. Replaces `keyword_counts` as the concept time-series source. Carrying
+    `published_at` denormalised lets a concept series be bucketed at any resolution
+    with no join, which removes both the 55-monthly-bucket ceiling and the TF-IDF
+    token-matching hack (`keyword = ANY(tokens)`) that counted every paper using the
+    word "models" as evidence for "Large Language Models".
+    """
+
+    __tablename__ = "concept_mentions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    arxiv_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    concept_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    concept_key: Mapped[str] = mapped_column(Text, nullable=False)
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "arxiv_id", "concept_key", name="uq_concept_mentions_paper_concept"
+        ),
+        Index("ix_concept_mentions_concept_key", "concept_key"),
+        Index("ix_concept_mentions_published_at", "published_at"),
+        Index("ix_concept_mentions_key_published", "concept_key", "published_at"),
+    )
+
+
+class ConceptCooccurrence(Base):
+    """Weighted, deduplicated concept co-occurrence edges (Track 0).
+
+    Replaces the AGE CO_OCCURS_WITH edges, which were unweighted, ~24% duplicated
+    (multiplicity tracked how many times the build script had been re-run), and
+    covered only papers published before 2025.
+
+    Stored undirected with `concept_a < concept_b` enforced by the writer, so each
+    pair appears exactly once instead of as two reciprocal rows.
+    """
+
+    __tablename__ = "concept_cooccurrence"
+
+    concept_a: Mapped[str] = mapped_column(Text, primary_key=True)
+    concept_b: Mapped[str] = mapped_column(Text, primary_key=True)
+    weight: Mapped[int] = mapped_column(Integer, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_concept_cooccurrence_concept_a", "concept_a"),
+        Index("ix_concept_cooccurrence_weight", "weight"),
     )
 
 

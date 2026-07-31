@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analytics.concept_series import apply_normalizer, fit_normalizer
 from app.analytics.velocity_tracker import VelocityTracker
 from app.core.config import settings
 from app.core.logger import get_logger
@@ -21,14 +22,59 @@ from app.graph.schemas import BridgeNodeResult, ConceptSignal, VelocityResult
 log = get_logger(__name__)
 
 
-def _normalize(values: list[float]) -> list[float]:
-    """Min-max normalize to [0, 1]. Returns all-zeros if range is zero."""
-    if not values:
-        return []
-    lo, hi = min(values), max(values)
-    if hi == lo:
-        return [0.0] * len(values)
-    return [(v - lo) / (hi - lo) for v in values]
+_CENTRALITY_WEIGHT = 0.6
+_VELOCITY_WEIGHT = 0.4
+
+
+def _build_signals(
+    concept_names: list[str],
+    centrality_values: list[float],
+    velocity_source: dict[str, VelocityResult] | dict[str, VelocityScore],
+) -> list[ConceptSignal]:
+    """Combine centrality and velocity into composite-ranked signals.
+
+    This was duplicated at four call sites, each with its own copy of the min-max
+    arithmetic and the 0.6/0.4 weights — so a change to the scoring rule had to be
+    made four times or silently diverge.
+
+    Normalisation is fitted over the **whole** list passed in and then applied, rather
+    than rescaled per slice. Callers must therefore pass every row they know about and
+    paginate the result, not the input: min-maxing a page would make a concept's score
+    depend on which page it appeared on.
+
+    The fit/apply split also makes the constants extractable. They are still fitted on
+    the data being scored, which is fine for ranking a single run but not for comparing
+    runs over time — Layer A's backtest will need the stats persisted from a training
+    window instead. Keeping the fit explicit is what makes that a substitution rather
+    than a rewrite.
+    """
+    centrality_norm = apply_normalizer(
+        centrality_values, fit_normalizer(centrality_values)
+    )
+    velocity_values = [
+        velocity_source[name].velocity if name in velocity_source else 0.0
+        for name in concept_names
+    ]
+    velocity_norm = apply_normalizer(velocity_values, fit_normalizer(velocity_values))
+
+    signals = [
+        ConceptSignal(
+            concept_name=name,
+            centrality_score=centrality_values[i],
+            velocity=velocity_source[name].velocity if name in velocity_source else 0.0,
+            acceleration=(
+                velocity_source[name].acceleration if name in velocity_source else 0.0
+            ),
+            trend=velocity_source[name].trend if name in velocity_source else "stable",
+            composite_score=(
+                _CENTRALITY_WEIGHT * centrality_norm[i]
+                + _VELOCITY_WEIGHT * velocity_norm[i]
+            ),
+        )
+        for i, name in enumerate(concept_names)
+    ]
+    signals.sort(key=lambda s: s.composite_score, reverse=True)
+    return signals
 
 
 class GraphAnalyzer:
@@ -62,38 +108,14 @@ class GraphAnalyzer:
         tracker = VelocityTracker()
         velocity_results: list[VelocityResult] = await tracker.compute(session, concept_names)
 
-        # Index velocity results by concept_name
         velocity_by_name: dict[str, VelocityResult] = {
             v.concept_name: v for v in velocity_results
         }
-
-        centrality_values = [r.centrality_score for r in bridge_results]
-        velocity_values = [
-            velocity_by_name[r.concept_name].velocity
-            if r.concept_name in velocity_by_name
-            else 0.0
-            for r in bridge_results
-        ]
-
-        norm_centrality = _normalize(centrality_values)
-        norm_velocity = _normalize(velocity_values)
-
-        signals: list[ConceptSignal] = []
-        for i, bridge in enumerate(bridge_results):
-            vel = velocity_by_name.get(bridge.concept_name)
-            composite = 0.6 * norm_centrality[i] + 0.4 * norm_velocity[i]
-            signals.append(
-                ConceptSignal(
-                    concept_name=bridge.concept_name,
-                    centrality_score=bridge.centrality_score,
-                    velocity=vel.velocity if vel else 0.0,
-                    acceleration=vel.acceleration if vel else 0.0,
-                    trend=vel.trend if vel else "stable",
-                    composite_score=composite,
-                )
-            )
-
-        signals.sort(key=lambda s: s.composite_score, reverse=True)
+        signals = _build_signals(
+            concept_names,
+            [r.centrality_score for r in bridge_results],
+            velocity_by_name,
+        )
 
         log.info(
             "graph_analyzer_done",
@@ -124,34 +146,11 @@ class GraphAnalyzer:
         velocity_by_name: dict[str, VelocityScore] = {
             v.concept_name: v for v in velocity_rows
         }
-
-        centrality_values = [r.centrality_score for r in bridge_rows]
-        velocity_values = [
-            velocity_by_name[r.concept_name].velocity
-            if r.concept_name in velocity_by_name
-            else 0.0
-            for r in bridge_rows
-        ]
-
-        norm_centrality = _normalize(centrality_values)
-        norm_velocity   = _normalize(velocity_values)
-
-        signals: list[ConceptSignal] = []
-        for i, bridge in enumerate(bridge_rows):
-            vel = velocity_by_name.get(bridge.concept_name)
-            composite = 0.6 * norm_centrality[i] + 0.4 * norm_velocity[i]
-            signals.append(
-                ConceptSignal(
-                    concept_name=bridge.concept_name,
-                    centrality_score=bridge.centrality_score,
-                    velocity=vel.velocity if vel else 0.0,
-                    acceleration=vel.acceleration if vel else 0.0,
-                    trend=vel.trend if vel else "stable",
-                    composite_score=composite,
-                )
-            )
-
-        signals.sort(key=lambda s: s.composite_score, reverse=True)
+        signals = _build_signals(
+            [r.concept_name for r in bridge_rows],
+            [r.centrality_score for r in bridge_rows],
+            velocity_by_name,
+        )
         return signals[: self._top_n]
 
     async def read_signals_page(
@@ -177,32 +176,11 @@ class GraphAnalyzer:
         velocity_rows = (await session.execute(select(VelocityScore))).scalars().all()
         velocity_by_name: dict[str, VelocityScore] = {v.concept_name: v for v in velocity_rows}
 
-        centrality_values = [r.centrality_score for r in bridge_rows]
-        velocity_values = [
-            velocity_by_name[r.concept_name].velocity
-            if r.concept_name in velocity_by_name
-            else 0.0
-            for r in bridge_rows
-        ]
-        norm_centrality = _normalize(centrality_values)
-        norm_velocity   = _normalize(velocity_values)
-
-        signals: list[ConceptSignal] = []
-        for i, bridge in enumerate(bridge_rows):
-            vel = velocity_by_name.get(bridge.concept_name)
-            composite = 0.6 * norm_centrality[i] + 0.4 * norm_velocity[i]
-            signals.append(
-                ConceptSignal(
-                    concept_name=bridge.concept_name,
-                    centrality_score=bridge.centrality_score,
-                    velocity=vel.velocity if vel else 0.0,
-                    acceleration=vel.acceleration if vel else 0.0,
-                    trend=vel.trend if vel else "stable",
-                    composite_score=composite,
-                )
-            )
-
-        signals.sort(key=lambda s: s.composite_score, reverse=True)
+        signals = _build_signals(
+            [r.concept_name for r in bridge_rows],
+            [r.centrality_score for r in bridge_rows],
+            velocity_by_name,
+        )
         return signals[offset: offset + limit]
 
     async def read_signals_for_date_range(
@@ -260,31 +238,9 @@ class GraphAnalyzer:
         velocity_rows = (await session.execute(select(VelocityScore))).scalars().all()
         velocity_by_name = {v.concept_name: v for v in velocity_rows}
 
-        mention_counts = [float(_strip_agtype(str(r[1]))) for r in rows]
-        velocity_vals = [
-            velocity_by_name[_strip_agtype(str(r[0]))].velocity
-            if _strip_agtype(str(r[0])) in velocity_by_name
-            else 0.0
-            for r in rows
-        ]
-        norm_counts = _normalize(mention_counts)
-        norm_vel    = _normalize(velocity_vals)
-
-        signals: list[ConceptSignal] = []
-        for i, row in enumerate(rows):
-            concept_name = _strip_agtype(str(row[0]))
-            vel = velocity_by_name.get(concept_name)
-            composite = 0.6 * norm_counts[i] + 0.4 * norm_vel[i]
-            signals.append(
-                ConceptSignal(
-                    concept_name=concept_name,
-                    centrality_score=mention_counts[i],
-                    velocity=vel.velocity if vel else 0.0,
-                    acceleration=vel.acceleration if vel else 0.0,
-                    trend=vel.trend if vel else "stable",
-                    composite_score=composite,
-                )
-            )
-
-        signals.sort(key=lambda s: s.composite_score, reverse=True)
+        signals = _build_signals(
+            [_strip_agtype(str(r[0])) for r in rows],
+            [float(_strip_agtype(str(r[1]))) for r in rows],
+            velocity_by_name,
+        )
         return signals[: self._top_n]
