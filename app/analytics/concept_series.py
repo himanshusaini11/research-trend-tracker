@@ -3,7 +3,7 @@
 Deliberately free of DB and I/O so the maths is testable in isolation — the
 defect this module replaces was untestable because it was welded to SQL.
 
-Fixes three specific defects documented in `store/PREDICTION_ENGINE_PLAN.md` §2:
+Fixes three specific defects documented in `docs/PREDICTION_ENGINE_PLAN.md` §2:
 
 - **Partial trailing period.** The old velocity was ``counts[-1] - counts[-2]`` over
   buckets that included an incomplete final month, so every concept scored a large

@@ -3,7 +3,7 @@
 Reads `concept_mentions`, which `app.graph.concept_materializer` lifts out of the AGE
 graph. The previous implementation read `keyword_counts` instead, and that choice was
 the source of four separate defects (all recorded in
-`store/PREDICTION_ENGINE_PLAN.md` §2):
+`docs/PREDICTION_ENGINE_PLAN.md` §2):
 
 1. **Wrong series.** `keyword_counts` holds lowercase TF-IDF unigrams, so the
    multi-word concept "Large Language Models" was matched with
