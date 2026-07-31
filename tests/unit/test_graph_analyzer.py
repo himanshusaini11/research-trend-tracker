@@ -5,34 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.graph.graph_analyzer import GraphAnalyzer, _normalize
+from app.graph.graph_analyzer import GraphAnalyzer
 from app.graph.schemas import BridgeNodeResult, ConceptSignal, VelocityResult
 
-
-# ---------------------------------------------------------------------------
-# _normalize helper
-# ---------------------------------------------------------------------------
-
-def test_normalize_empty_returns_empty() -> None:
-    assert _normalize([]) == []
-
-
-def test_normalize_single_value_returns_zero() -> None:
-    assert _normalize([5.0]) == [0.0]
-
-
-def test_normalize_all_same_returns_zeros() -> None:
-    assert _normalize([3.0, 3.0, 3.0]) == [0.0, 0.0, 0.0]
-
-
-def test_normalize_range_correct() -> None:
-    result = _normalize([0.0, 0.5, 1.0])
-    assert result == pytest.approx([0.0, 0.5, 1.0])
-
-
-def test_normalize_arbitrary_values() -> None:
-    result = _normalize([10.0, 20.0, 30.0])
-    assert result == pytest.approx([0.0, 0.5, 1.0])
+# The `_normalize` helper this module used to test has been replaced by
+# `fit_normalizer`/`apply_normalizer` in app.analytics.concept_series, whose tests
+# already cover the degenerate range, clamping, and unit-interval mapping cases.
 
 
 # ---------------------------------------------------------------------------

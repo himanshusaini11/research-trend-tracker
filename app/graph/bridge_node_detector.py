@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import networkx as nx  # type: ignore[import-untyped]
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logger import get_logger
@@ -116,18 +116,13 @@ class BridgeNodeDetector:
                 }
             )
 
+        # Full replace, not an upsert. Upserting left concepts from earlier runs in the
+        # table forever; GraphAnalyzer then min-max normalised across all of them, so a
+        # single stale outlier compressed every current score toward zero. 436 such rows
+        # across three runs were found polluting the live table.
+        await session.execute(delete(BridgeNodeScore))
         if rows_to_upsert:
-            stmt = pg_insert(BridgeNodeScore).values(rows_to_upsert)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["concept_name"],
-                set_={
-                    "centrality_score": stmt.excluded.centrality_score,
-                    "graph_node_count": stmt.excluded.graph_node_count,
-                    "graph_edge_count": stmt.excluded.graph_edge_count,
-                    "computed_at": stmt.excluded.computed_at,
-                },
-            )
-            await session.execute(stmt)
+            await session.execute(BridgeNodeScore.__table__.insert(), rows_to_upsert)
 
         log.info(
             "bridge_node_detector_done",
