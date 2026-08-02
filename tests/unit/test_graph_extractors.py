@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import pytest
 
 from app.core.models import Paper
 from app.graph.extractors.base import BaseEntityExtractor, _coerce_list, build_user_prompt
@@ -37,13 +35,78 @@ def test_build_user_prompt_includes_title_and_abstract() -> None:
     assert "neural networks" in prompt
 
 
-def test_build_user_prompt_truncates_abstract() -> None:
+def test_build_user_prompt_keeps_a_typical_abstract_whole() -> None:
+    """The old 800-char cut discarded the end of 93.9% of the corpus.
+
+    Mean abstract length is 1,301 characters. Abstracts state contributions and
+    evaluation last — "we evaluate on ImageNet, achieving..." — so cutting at 800
+    removed precisely the datasets and results the extractor is asked to find.
+    """
     p = _paper()
-    p.abstract = "x" * 1000
+    p.abstract = "y" * 1301
     prompt = build_user_prompt(p)
-    # abstract is truncated to 800 chars
-    assert "x" * 800 in prompt
-    assert "x" * 801 not in prompt
+    assert "y" * 1301 in prompt
+
+
+def test_build_user_prompt_never_truncates_however_long() -> None:
+    """There is no cap at all — the whole abstract goes to the model.
+
+    Well beyond the corpus maximum of 4,003 characters, to pin the absence of a limit
+    rather than a limit that happens to be generous.
+    """
+    p = _paper()
+    p.abstract = "z" * 20_000
+    prompt = build_user_prompt(p)
+    assert "z" * 20_000 in prompt
+
+
+def test_build_user_prompt_schema_example_carries_no_copyable_values() -> None:
+    """The prompt must not hand the model a plausible-looking answer.
+
+    The old template showed `["Concept One", "Concept Two"]`, and the model copied it
+    verbatim whenever the abstract gave it nothing: `method one` is attached to 10,564
+    papers in the live graph, `concept one` to 770. Anything that looks like content
+    will eventually be returned as content.
+    """
+    prompt = build_user_prompt(_paper())
+    for leaked in ("Concept One", "Concept Two", "Method One", "Dataset One"):
+        assert leaked not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Placeholder rejection
+# ---------------------------------------------------------------------------
+
+def test_parse_drops_schema_placeholder_values() -> None:
+    """Defence in depth: the prompt no longer suggests these, but models still emit
+    them, and 12,094 papers in the live graph prove it."""
+    ex = _ConcreteExtractor()
+    result = ex._parse(
+        "2401.00001",
+        '{"concepts": ["Concept One", "Graph Neural Networks", "concept two"],'
+        ' "methods": ["Method One"], "datasets": ["Dataset One", "ImageNet"]}',
+    )
+
+    assert result.concepts == ["Graph Neural Networks"]
+    assert result.methods == []
+    assert result.datasets == ["ImageNet"]
+
+
+def test_parse_keeps_real_concepts_that_resemble_placeholders() -> None:
+    """`One-Shot Learning` and `Method Of Moments` are real. The filter must key on the
+    exact placeholder forms, not on the words `one` or `method` appearing anywhere."""
+    ex = _ConcreteExtractor()
+    result = ex._parse(
+        "2401.00001",
+        '{"concepts": ["One-Shot Learning", "Method Of Moments", "Dataset Distillation"],'
+        ' "methods": [], "datasets": []}',
+    )
+
+    assert result.concepts == [
+        "One-Shot Learning",
+        "Method Of Moments",
+        "Dataset Distillation",
+    ]
 
 
 # ---------------------------------------------------------------------------
