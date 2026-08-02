@@ -110,3 +110,8 @@ diagram.html
 graphify-out/
 # Local archive — never ships to GitHub
 store/
+# Generated status report — regenerate from source, do not track.
+# Paths are anchored to docs/ deliberately: a bare filename matches at any
+# depth, which is how ARIS_PLAN.md and CLAUDE.md stayed invisible to git.
+docs/PROJECT_STATUS_REPORT.html
+docs/PROJECT_STATUS_REPORT.pdf
