@@ -170,6 +170,32 @@ class PaperAuthor(Base):
     )
 
 
+class PaperExtraction(Base):
+    """Raw LLM extraction output, archived verbatim, one row per paper.
+
+    Re-extracting the corpus costs 222.6 hours on local Ollama, and `relation_builder`
+    models only `concepts` and `methods` — `datasets` is parsed and then dropped, so the
+    +144% dataset recovery Track 6 measured currently goes nowhere.
+
+    This table decouples *capture* from *modelling*. The payload is stored exactly as the
+    extractor produced it, so adding dataset edges, a mention-type discriminator, or any
+    field nobody has thought of yet becomes a migration over existing rows instead of
+    another nine-day run. `model` is recorded because payloads from different models are
+    not comparable, which the historical `method one` contamination demonstrated.
+    """
+
+    __tablename__ = "paper_extractions"
+
+    arxiv_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict[str, list[str]]] = mapped_column(JSONB, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    extracted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+    __table_args__ = (Index("ix_paper_extractions_extracted_at", "extracted_at"),)
+
+
 class ConceptMention(Base):
     """Materialised (paper, concept) pairs lifted out of the AGE MENTIONS edges.
 

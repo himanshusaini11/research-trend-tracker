@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.models import Paper
+from app.graph.extraction_archive import save_extraction
 from app.graph.extractors.factory import get_extractor
 from app.graph.graph_analyzer import GraphAnalyzer
 from app.graph.prediction_synthesizer import PredictionSynthesizer
@@ -74,10 +75,16 @@ async def _build_and_mark(
     paper: Paper,
     result: EntityExtractionResult,
     skip_graph: bool,
+    model: str,
 ) -> tuple[int, int]:
     """Write graph nodes/edges for one paper and stamp graph_processed_at.
 
     Each call opens its own session so concurrent callers don't share state.
+
+    The raw payload is archived in the same transaction as the graph write, so the
+    archive can never disagree with the graph about what was extracted. It also
+    preserves `result.datasets`, which `RelationBuilder` does not model and would
+    otherwise discard at a cost of 222.6 hours to recompute.
     """
     async with AsyncSessionLocal() as session:
         builder = RelationBuilder(session)
@@ -111,6 +118,7 @@ async def _build_and_mark(
         if not skip_graph:
             await builder.build_concept_cooccurrence(paper.arxiv_id)
 
+        await save_extraction(session, result, model=model)
         await _mark_processed(session, paper.arxiv_id)
         await session.commit()
 
@@ -144,7 +152,7 @@ async def _run_ollama_concurrent(
 
         async with semaphore:
             result = await extractor.extract(paper)
-            c, e = await _build_and_mark(paper, result, skip_graph)
+            c, e = await _build_and_mark(paper, result, skip_graph, extractor.model)
 
         # Update counters (safe: async is single-threaded, no await between reads)
         papers_done += 1
@@ -188,7 +196,7 @@ async def _run_anthropic_batch(
             paper.arxiv_id,
             EntityExtractionResult(arxiv_id=paper.arxiv_id, concepts=[], methods=[], datasets=[]),
         )
-        c, e = await _build_and_mark(paper, result, skip_graph)
+        c, e = await _build_and_mark(paper, result, skip_graph, extractor.model)
         papers_done += 1
         total_concepts += c
         total_edges += e

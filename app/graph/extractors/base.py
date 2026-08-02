@@ -93,6 +93,16 @@ def build_user_prompt(paper: Paper) -> str:
 class BaseEntityExtractor(ABC):
     """ABC for LLM entity extraction backends."""
 
+    @property
+    def model(self) -> str:
+        """Identifier of the backing model, recorded alongside archived extractions.
+
+        Payloads from different models are not comparable — the `method one`
+        contamination in 10,564 papers came from a model that is no longer configured —
+        so the archive has to say which one produced each row.
+        """
+        return getattr(self, "_model", "unknown")
+
     @abstractmethod
     async def extract(self, paper: Paper) -> EntityExtractionResult:
         """Extract entities from a single paper."""
