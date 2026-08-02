@@ -245,6 +245,15 @@ async def main() -> None:
     print(f"  methods gained  : {delta.gained_methods}")
     print(f"  datasets gained : {delta.gained_datasets}")
 
+    # Counts are what hid the dataset defect: the capped prompt scored 0.41/paper and
+    # the uncapped one 1.00, which looked like recovery until the strings turned out to
+    # be paraphrases like "Several Real-World Recommendation Datasets". Print them.
+    for label, results in (("BASELINE", base_results), ("CANDIDATE", cand_results)):
+        values = [d for r in results.values() for d in r.datasets]
+        print(f"\n{label} dataset strings ({len(values)} total, showing up to 25):")
+        for value in values[:25]:
+            print(f"    {value}")
+
     per_paper = cand_time / max(len(papers), 1)
     hours = _CORPUS_SIZE * per_paper / 3600
     print(
