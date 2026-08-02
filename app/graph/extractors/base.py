@@ -34,15 +34,21 @@ Respond ONLY with this JSON (no other text):
 {{
   "concepts": ["<research concept named in the paper>"],
   "methods": ["<technique or algorithm the paper uses>"],
-  "datasets": ["<dataset the paper evaluates on>"]
+  "datasets": ["<proper name of a dataset, copied exactly from the text>"]
 }}
 
 Rules:
-- Title Case for all items
+- Title Case for concepts and methods
 - Max: 8 concepts, 5 methods, 3 datasets
 - Only explicitly mentioned items
 - Empty list [] if none found
-- Never echo the placeholder text above; omit the item instead"""
+- Never echo the placeholder text above; omit the item instead
+
+Datasets need a proper name. Copy it verbatim, keeping its original
+capitalisation and punctuation: ImageNet, CIFAR-10, MS MARCO, SQuAD, WikiText-103.
+A description is not a name. If the paper says only "real-world datasets",
+"several public benchmarks", "large-scale interventional study data" or similar
+without naming one, return [] for datasets."""
 
 
 def strip_wrapping(raw_json: str) -> str:
@@ -92,6 +98,16 @@ def build_user_prompt(paper: Paper) -> str:
 
 class BaseEntityExtractor(ABC):
     """ABC for LLM entity extraction backends."""
+
+    @property
+    def model(self) -> str:
+        """Identifier of the backing model, recorded alongside archived extractions.
+
+        Payloads from different models are not comparable — the `method one`
+        contamination in 10,564 papers came from a model that is no longer configured —
+        so the archive has to say which one produced each row.
+        """
+        return getattr(self, "_model", "unknown")
 
     @abstractmethod
     async def extract(self, paper: Paper) -> EntityExtractionResult:
