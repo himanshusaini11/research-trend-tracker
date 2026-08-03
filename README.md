@@ -533,7 +533,7 @@ measurement is the more interesting half of the work.
 
 ## Changelog
 
-### Track 0 + Track 6 — Data Integrity and Extraction Measurement (2026-07 → 2026-08)
+### v3.1.0 — Data Integrity and Extraction Measurement
 - Co-occurrence rebuilt set-based in SQL: **~28 h → 51 s**, full corpus instead of 43%,
   idempotent by construction
 - Velocity moved off TF-IDF unigrams onto `concept_mentions`; four statistical defects fixed
