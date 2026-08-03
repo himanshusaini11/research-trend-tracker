@@ -73,6 +73,22 @@
           :node-count="gState.graphMode === 'global' ? gState.topN : gState.userTopN"
           @select="onCanvasSelect"
         />
+
+        <!-- Execution trace pinned over the canvas. Mock data for now — the backend
+             already emits this via structlog; wiring it to a real stream is a follow-up. -->
+        <ExecutionTrace
+          v-if="showTrace"
+          :run-id="runId"
+          :entries="traceEntries"
+          style="position: absolute; left: 0; right: 0; bottom: 0; height: 150px; z-index: 15;
+                 border-top: 2px solid var(--mn-color-divider)"
+        />
+        <button
+          class="btn btn-ghost"
+          style="position: absolute; right: 12px; z-index: 16; font-size: 10px; padding: 3px 8px"
+          :style="{ bottom: showTrace ? '158px' : '12px' }"
+          @click="showTrace = !showTrace"
+        >{{ showTrace ? 'HIDE TRACE' : 'SHOW TRACE' }}</button>
       </div>
 
       <!-- RIGHT: detail panel -->
@@ -117,6 +133,11 @@
                 <span style="font-family: var(--mn-font-heading); font-weight: var(--mn-font-heading-weight)">{{ t.count }}</span>
               </div>
             </div>
+          </div>
+
+          <div>
+            <div style="font-size: 10px; opacity: .6; text-transform: uppercase; margin-bottom: 8px">Pipeline</div>
+            <PipelineStages :stages="pipelineStages" />
           </div>
 
           <p style="opacity: .5; font-size: 12px; text-align: center; padding-top: 4px">
@@ -187,6 +208,8 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import GraphPanel from '../components/GraphPanel.vue'
 import ConceptChat from '../components/ConceptChat.vue'
+import PipelineStages from '../components/PipelineStages.vue'
+import ExecutionTrace from '../components/ExecutionTrace.vue'
 import { useGraphStore } from '../stores/graph'
 import { useAuthStore } from '../stores/auth'
 import { useGraphState } from '../stores/graphState'
@@ -196,6 +219,55 @@ const store  = useGraphStore()
 const auth   = useAuthStore()
 const gState = useGraphState()
 const panel  = ref(null)
+
+// ── Pipeline legibility (mock) ─────────────────────────────────────────────
+// Endpoint labels and an execution trace, so the view reads as an engine rather than a
+// finished picture. The values below are placeholders; every one of these stages is a
+// real call the backend already serves, and the trace mirrors what structlog emits.
+const showTrace = ref(true)
+const runId     = ref('run_' + Math.random().toString(16).slice(2, 14))
+
+const pipelineStages = ref([
+  {
+    n: '01', title: 'Concept Materialization', endpoint: 'POST /graph/concepts/materialize',
+    description: 'Lifts MENTIONS edges out of Apache AGE into relational concept tables via a set-based self-join.',
+    status: 'complete',
+    metrics: [
+      { value: '2.18M', label: 'mentions' },
+      { value: '713,680', label: 'co-occurrence edges' },
+      { value: '51s', label: 'build time' },
+    ],
+  },
+  {
+    n: '02', title: 'Velocity & Bridge Scoring', endpoint: 'GET /graph/top-concepts',
+    description: 'Least-squares slope over zero-filled mention series, plus approximate betweenness centrality.',
+    status: 'complete',
+    metrics: [
+      { value: '436', label: 'concepts scored' },
+      { value: '18,650', label: 'above floor' },
+    ],
+  },
+  {
+    n: '03', title: 'Prediction Synthesis', endpoint: 'POST /graph/predictions/generate',
+    description: 'RAG-grounded report over the top signals, with cited sources.',
+    status: 'processing', progress: 45,
+  },
+  {
+    n: '04', title: 'ARIS Simulation', endpoint: 'POST /graph/simulation/run',
+    description: 'LangGraph persona debate over the synthesized directions.',
+    status: 'waiting',
+  },
+])
+
+const traceEntries = ref([
+  { ts: '02:48:04.904', level: 'info', msg: 'materialize_mentions: 2,175,578 rows from 2,483,568 AGE edges' },
+  { ts: '02:48:44.312', level: 'ok',   msg: 'mentions materialized in 44.3s' },
+  { ts: '02:48:51.455', level: 'ok',   msg: 'rebuild_cooccurrence(min_mentions=10): 713,680 edges in 7.1s' },
+  { ts: '02:48:52.001', level: 'info', msg: 'velocity: zero-filling series, dropping partial trailing bucket' },
+  { ts: '02:49:03.780', level: 'ok',   msg: 'scored 436 concepts (18,650 above 10-mention floor)' },
+  { ts: '02:49:04.112', level: 'warn', msg: '86.5% of concepts are singletons — mention floor applied' },
+  { ts: '02:49:11.465', level: 'info', msg: 'prediction synthesis started, top 20 signals' },
+])
 
 // ── Mode ───────────────────────────────────────────────────────────────────
 const graphTabs = [

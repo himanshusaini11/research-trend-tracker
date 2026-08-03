@@ -62,6 +62,21 @@ export default {
     return data
   },
 
+  // Real weighted co-occurrence edges. Replaces the old client-side derivation, which
+  // linked concepts that merely shared a word in their names.
+  // Modal arXiv category per concept — the colour dimension for graph nodes.
+  async getConceptCategories({ limit = 400 } = {}) {
+    const { data } = await client.get('/graph/concept-categories', { params: { limit } })
+    return data
+  },
+
+  async getGraphEdges({ limit = 300, minWeight = 2 } = {}) {
+    const { data } = await client.get('/graph/edges', {
+      params: { limit, min_weight: minWeight },
+    })
+    return data
+  },
+
   async getLatestPredictions(topicContext = 'LLM/AI research Oct-Dec 2024', limit = 5) {
     const { data } = await client.get('/graph/predictions/latest', {
       params: { topic_context: topicContext, limit },

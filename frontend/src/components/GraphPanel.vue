@@ -2,6 +2,28 @@
   <div ref="container" class="modernist" style="width: 100%; height: 100%; position: relative; overflow: hidden">
     <canvas ref="canvas" style="display: block" />
 
+    <!-- Field legend, mirroring the reference console's entity-type key. Nodes are
+         coloured by the arXiv category that mentions the concept most often. -->
+    <div
+      v-if="legend.length"
+      style="position: absolute; left: 12px; top: 12px; z-index: 18; max-width: 250px;
+             background: var(--mn-color-surface); border: 1px solid var(--mn-color-divider);
+             padding: 9px 12px 10px"
+    >
+      <div style="font-size: 9px; letter-spacing: .12em; text-transform: uppercase;
+                  opacity: .55; margin-bottom: 7px">arXiv field</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 5px 14px">
+        <div v-for="l in legend" :key="l.cat"
+             style="display: flex; align-items: center; gap: 6px; font-size: 11px">
+          <span :style="{ background: l.color }"
+                style="width: 9px; height: 9px; border-radius: 50%; display: inline-block;
+                       flex: 0 0 auto"></span>
+          <span>{{ l.cat }}</span>
+          <span style="opacity: .45">{{ l.n }}</span>
+        </div>
+      </div>
+    </div>
+
     <!-- Hover tooltip -->
     <div
       v-show="tooltip.visible"
@@ -40,6 +62,7 @@ const emit = defineEmits(['select'])
 const container = ref(null)
 const canvas    = ref(null)
 const tooltip   = ref({ visible: false, x: 0, y: 0, name: '', composite: '', velocity: '', trend: '' })
+const legend    = ref([])   // [{ cat, n, color }] — arXiv fields present in the current draw
 
 // Canvas colors — populated from CSS variables at draw time via readCanvasColors().
 // Flat/mono system: accelerating = accent, decelerating = accent-2, stable = neutral.
@@ -95,8 +118,44 @@ function toTitleCase(s) {
   return s.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
 }
 
+// arXiv category palette. The graph has no entity types — every node is a concept — so the
+// field that mentions a concept most is the one real taxonomy available to colour by.
+const CATEGORY_COLORS = {
+  'cs.LG':   '#e8663d',  // machine learning
+  'cs.CV':   '#3f7fb5',  // vision
+  'cs.CL':   '#4f9e78',  // language
+  'cs.AI':   '#8b6bb1',  // artificial intelligence
+  'cs.NE':   '#c9a227',  // neural / evolutionary
+  'cs.IR':   '#2aa198',  // information retrieval
+  'cs.RO':   '#b5566d',  // robotics
+  'stat.ML': '#6a7f95',  // statistics
+  'eess.SP': '#a8763e',  // signal processing
+  'eess.IV': '#75919b',  // image / video
+}
+const CATEGORY_FALLBACK = '#9b9797'
+
+// concept_key (lowercase) -> arXiv category. Filled once from /graph/concept-categories.
+let categoryByConcept = new Map()
+
 function nodeColor(d) {
+  const cat = categoryByConcept.get(d.id.toLowerCase())
+  if (cat) return CATEGORY_COLORS[cat] ?? CATEGORY_FALLBACK
+  // Before categories load — and for concepts the corpus never categorised — fall back to
+  // the trend colouring this panel used previously.
   return CANVAS_COLORS[d.trend] ?? CANVAS_COLORS.default
+}
+
+// Categories present in the current draw, for the legend. Sorted by frequency so dominant
+// fields lead, the way MiroFish orders its entity-type key.
+function activeCategories() {
+  const counts = new Map()
+  for (const n of nodes) {
+    const cat = categoryByConcept.get(n.id.toLowerCase())
+    if (cat && CATEGORY_COLORS[cat]) counts.set(cat, (counts.get(cat) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([cat, n]) => ({ cat, n, color: CATEGORY_COLORS[cat] }))
 }
 
 // Fix 4 — normalize by max score so range spans 5–40px meaningfully
@@ -107,19 +166,54 @@ function nodeRadius(d) {
   return Math.max(5, normalized * 35 + 5)
 }
 
-function deriveEdgesFrom(nodesSubset, cap = 100) {
-  const edges = []
-  for (let i = 0; i < nodesSubset.length; i++) {
-    for (let j = i + 1; j < nodesSubset.length; j++) {
-      const tokA = nodesSubset[i].id.split(' ')
-      const tokB = nodesSubset[j].id.split(' ')
-      const shared = tokA.filter(t => tokB.includes(t) && t.length > 3)
-      if (shared.length > 0) {
-        edges.push({ source: nodesSubset[i].id, target: nodesSubset[j].id, weight: shared.length })
-      }
-    }
+// Real co-occurrence edges, fetched once and cached. Two concepts are joined because the
+// same papers mentioned both — `weight` is how many did.
+//
+// This replaces a derivation that intersected the *words* of two concept names, so
+// "Large Language Models" linked to "Language Modeling" purely because both contain
+// "Language". That was string overlap presented as structure, while the 713,680 weighted
+// edges in concept_cooccurrence sat unused.
+let edgeCache = null
+
+async function loadEdges() {
+  if (edgeCache) return edgeCache
+  try {
+    // Categories ride along with the edge fetch — both are one-off lookups that the first
+    // build needs, and running them together avoids a second render pass.
+    const [edges, cats] = await Promise.all([
+      api.getGraphEdges({ limit: 2000, minWeight: 2 }),
+      api.getConceptCategories({ limit: 1000 }).catch(() => []),
+    ])
+    categoryByConcept = new Map(cats.map(c => [c.concept.toLowerCase(), c.category]))
+    legend.value = []          // recomputed after the rebuild, once nodes exist
+    edgeCache = edges
+  } catch {
+    // A graph of isolated nodes is still readable; degrading to that beats an empty
+    // canvas, and the failure stays visible in the network panel.
+    edgeCache = []
   }
-  return edges.sort((a, b) => b.weight - a.weight).slice(0, cap)
+  return edgeCache
+}
+
+// Keep only edges whose endpoints are both currently drawn. The server already returned
+// them strongest-first, so taking a prefix preserves that ordering.
+//
+// Matching is case-insensitive because the two sides disagree on casing: /graph/top-concepts
+// returns display names in Title Case ("Hypergraph Neural Networks") while
+// concept_cooccurrence stores normalised lowercase keys ("large language models"). An exact
+// match finds zero edges out of 2,000 — the graph renders as an unstructured blob and looks
+// like a layout bug rather than a join failure.
+function edgesAmong(nodesSubset, cap = 200) {
+  if (!edgeCache) return []
+  const byKey = new Map(nodesSubset.map(n => [n.id.toLowerCase(), n.id]))
+  const out = []
+  for (const e of edgeCache) {
+    if (out.length >= cap) break
+    const s = byKey.get(e.source)
+    const t = byKey.get(e.target)
+    if (s && t && s !== t) out.push({ source: s, target: t, weight: e.weight })
+  }
+  return out
 }
 
 function getConnectedIds(nodeId) {
@@ -207,16 +301,25 @@ function drawNodes() {
 
     ctx.globalAlpha = alpha
     ctx.fillStyle   = color
-    ctx.fillRect(node.x - r, node.y - r, r * 2, r * 2)
+    ctx.beginPath()
+    ctx.arc(node.x, node.y, r, 0, Math.PI * 2)
+    ctx.fill()
 
-    // Selection outline — theme-aware (text color), square to match the node
+    // Thin light rim, as in the reference: separates overlapping nodes without adding
+    // visual weight the way a darker outline would.
+    ctx.shadowBlur  = 0
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth   = 1.5 / currentTransform.k
+    ctx.stroke()
+
+    // Selection ring — theme-aware, circular to match the node
     if (isSel) {
-      ctx.shadowBlur  = 0
       ctx.globalAlpha = 1
       ctx.strokeStyle = CANVAS_COLORS.selectionRing
       ctx.lineWidth   = 2.5 / currentTransform.k
-      const pad = 4 / currentTransform.k
-      ctx.strokeRect(node.x - r - pad, node.y - r - pad, (r + pad) * 2, (r + pad) * 2)
+      ctx.beginPath()
+      ctx.arc(node.x, node.y, r + 4 / currentTransform.k, 0, Math.PI * 2)
+      ctx.stroke()
     }
   }
   ctx.globalAlpha = 1
@@ -248,6 +351,11 @@ function drawLabels() {
 // ── Graph build ────────────────────────────────────────────────────────────
 
 function buildGraph() {
+  // Edges arrive from the API, so the first build may run before they land. Kick the
+  // fetch off once and rebuild when it resolves; `edgeCache` is then non-null, so this
+  // cannot recurse.
+  if (edgeCache === null) loadEdges().then(buildGraph)
+
   if (!canvas.value || !allLoadedConcepts.length) return
 
   readCanvasColors()
@@ -292,11 +400,13 @@ function buildGraph() {
     birthTime:       null,
   }))
 
-  // Top 30 get labels; derive edges from top-100 for larger graphs, cap 200
+  // Top 30 get labels. Real edges are sparse, so match against every drawn node rather
+  // than the top 100 — capping the source set would drop genuine links between
+  // mid-ranked concepts, which is exactly where the interesting structure sits.
   const sortedAll = [...nodes].sort((a, b) => b.composite_score - a.composite_score)
   top30Ids  = new Set(sortedAll.slice(0, 30).map(n => n.id))
-  const edgeSrc = sortedAll.slice(0, Math.min(100, sortedAll.length))
-  links     = deriveEdgesFrom(edgeSrc, 200)
+  links     = edgesAmong(nodes, 200)
+  legend.value = activeCategories()
   maxLinkWeight = Math.max(...links.map(l => l.weight), 1)
 
   // Reset selection
@@ -422,10 +532,10 @@ function addDeltaNodes(newConceptData) {
     batch.forEach(n => { n.birthTime = now; fadingNodes.add(n) })
     nodes.push(...batch)
 
-    // Re-derive edges from updated top-100 (covers newly promoted nodes)
+    // Re-match edges against the enlarged node set (covers newly promoted nodes)
     const sortedAll = [...nodes].sort((a, b) => b.composite_score - a.composite_score)
     top30Ids = new Set(sortedAll.slice(0, 30).map(n => n.id))
-    links    = deriveEdgesFrom(sortedAll.slice(0, Math.min(100, sortedAll.length)), 200)
+    links    = edgesAmong(nodes, 200)
     maxLinkWeight = Math.max(...links.map(l => l.weight), 1)
 
     simulation.nodes(nodes)
