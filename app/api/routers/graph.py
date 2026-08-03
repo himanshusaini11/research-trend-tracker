@@ -5,13 +5,18 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_rate_limiter
 from app.core.config import settings
 from app.core.logger import get_logger
-from app.core.models import Paper, PredictionReportRow, SimulationResultRow
+from app.core.models import (
+    ConceptCooccurrence,
+    Paper,
+    PredictionReportRow,
+    SimulationResultRow,
+)
 from app.core.rate_limiter import RateLimiter
 from app.graph.bridge_node_detector import _strip_agtype
 from app.graph.graph_analyzer import GraphAnalyzer
@@ -34,6 +39,31 @@ class GenerateResponse(BaseModel):
     id: str
     report: PredictionReport
     sources: list[PaperResult] = []
+
+
+# Prompt-schema echoes the extractor used to emit — "concept one", "method two". They are
+# filtered at parse time now (`is_placeholder` in graph/extractors/base.py), but 12,051
+# mentions of them survive in historical data, and because they co-occur with each other
+# constantly they produced the single heaviest edge in the corpus at weight 603. Anchored
+# to the whole string so "One-Shot Learning" and "Method Of Moments" are unaffected.
+#
+# Kept deliberately in sync with `_PLACEHOLDER_RE`; this is the read-path half of it.
+_PLACEHOLDER_SQL = r"^(concept|method|dataset|entity) (one|two|three|four|five|[0-9]+)$"
+
+
+class ConceptCategory(BaseModel):
+    """A concept and the arXiv field that mentions it most."""
+
+    concept: str
+    category: str
+
+
+class ConceptEdge(BaseModel):
+    """One weighted co-occurrence edge, named for what D3 expects on the client."""
+
+    source: str
+    target: str
+    weight: int
 
 
 class GraphStats(BaseModel):
@@ -99,6 +129,106 @@ async def get_concepts_page(
         k_samples=settings.graph_centrality_k_samples,
     )
     return await analyzer.read_signals_page(db, limit=limit, offset=offset)
+
+
+@router.get("/edges", response_model=list[ConceptEdge])
+async def get_concept_edges(
+    limit:      Annotated[int, Query(ge=1, le=2000)] = 300,
+    min_weight: Annotated[int, Query(ge=1)]          = 2,
+    db: AsyncSession = Depends(get_db),
+    _user: dict[str, Any] = Depends(get_current_user),
+    rate_limiter: RateLimiter = Depends(get_rate_limiter),
+) -> list[ConceptEdge]:
+    """Real weighted co-occurrence edges, strongest first.
+
+    The frontend previously derived edges by intersecting the *words* of two concept
+    names, so "Large Language Models" linked to "Language Modeling" purely because both
+    contain "Language". This serves the actual `concept_cooccurrence` table instead —
+    two concepts are joined here because the same papers mentioned both, and `weight`
+    is how many did.
+
+    `min_weight` defaults to 2 deliberately: weight 1 means a single shared paper, which
+    across 713,680 rows is overwhelmingly coincidence rather than structure.
+    """
+    if not await rate_limiter.is_allowed(_user.get("sub", "anonymous")):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+        )
+
+    stmt = (
+        select(
+            ConceptCooccurrence.concept_a,
+            ConceptCooccurrence.concept_b,
+            ConceptCooccurrence.weight,
+        )
+        .where(
+            ConceptCooccurrence.weight >= min_weight,
+            ~ConceptCooccurrence.concept_a.op("~*")(_PLACEHOLDER_SQL),
+            ~ConceptCooccurrence.concept_b.op("~*")(_PLACEHOLDER_SQL),
+        )
+        .order_by(ConceptCooccurrence.weight.desc())
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    return [ConceptEdge(source=a, target=b, weight=w) for a, b, w in rows]
+
+
+# Scoped to `velocity_scores` on purpose: those are exactly the concepts the graph draws.
+# Ranking independently by mention count instead covered a different set, so most visible
+# nodes fell through to the grey fallback.
+#
+# `lower(concept_name)` bridges a casing split — velocity_scores holds display names in
+# Title Case ("Large Language Models"), concept_mentions holds normalised lowercase keys.
+_CONCEPT_CATEGORY_SQL = """
+WITH scored AS (
+    SELECT DISTINCT lower(concept_name) AS concept_key
+    FROM velocity_scores
+    ORDER BY concept_key
+    LIMIT :limit
+)
+SELECT s.concept_key, x.cat
+FROM scored s
+JOIN LATERAL (
+    SELECT c.cat
+    FROM concept_mentions cm
+    JOIN papers p ON p.arxiv_id = cm.arxiv_id
+    CROSS JOIN LATERAL unnest(p.categories) AS c(cat)
+    WHERE cm.concept_key = s.concept_key
+    GROUP BY c.cat
+    ORDER BY count(*) DESC, c.cat
+    LIMIT 1
+) x ON TRUE
+"""
+
+
+@router.get("/concept-categories", response_model=list[ConceptCategory])
+async def get_concept_categories(
+    limit: Annotated[int, Query(ge=1, le=1000)] = 400,
+    db: AsyncSession = Depends(get_db),
+    _user: dict[str, Any] = Depends(get_current_user),
+    rate_limiter: RateLimiter = Depends(get_rate_limiter),
+) -> list[ConceptCategory]:
+    """Modal arXiv category per concept, for colouring graph nodes by field.
+
+    The graph has no entity types — every node is a concept, and `concept_mentions` does
+    not yet separate concepts from methods. arXiv category is the one real taxonomy the
+    corpus already carries, so a node is coloured by the field that mentions it most:
+    cs.LG, cs.CV, cs.CL and so on.
+
+    Ties break alphabetically so the colouring is stable between runs rather than
+    flickering when two fields mention a concept equally often.
+    """
+    if not await rate_limiter.is_allowed(_user.get("sub", "anonymous")):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+        )
+
+    rows = (
+        await db.execute(text(_CONCEPT_CATEGORY_SQL).bindparams(limit=limit))
+    ).all()
+    return [ConceptCategory(concept=k, category=c) for k, c in rows]
 
 
 @router.get("/stats", response_model=GraphStats)
