@@ -13,7 +13,7 @@
       <template v-if="gState.graphMode === 'global'">
         <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; opacity: .75">
           <span>TOP N</span>
-          <input type="range" min="50" max="1000" step="50" v-model.number="gState.topN" />
+          <input type="range" min="50" :max="SCORED_CONCEPTS" step="25" v-model.number="gState.topN" />
           <span>{{ gState.topN }}</span>
         </div>
 
@@ -23,11 +23,6 @@
           </label>
         </div>
 
-        <div class="seg">
-          <label v-for="m in modelViews" :key="m.value" class="seg-opt" :title="m.title">
-            <input type="radio" name="gmodel" :checked="gState.modelView === m.value" @change="gState.modelView = m.value" />{{ m.label }}
-          </label>
-        </div>
       </template>
 
       <template v-else>
@@ -101,21 +96,18 @@
               {{ gState.graphMode === 'global' ? 'Dataset' : 'My Graph' }}
             </div>
             <template v-if="gState.graphMode === 'global'">
-              <template v-if="gState.modelView === 'all'">
-                <div style="font-weight: var(--mn-font-heading-weight); font-family: var(--mn-font-heading); font-size: 15px">
-                  <template v-if="globalStats">
-                    {{ globalStats.concept_count.toLocaleString() }} concepts · {{ formattedEdges }} edges · {{ globalStats.total_papers.toLocaleString() }} papers
-                  </template>
-                  <template v-else>loading…</template>
-                </div>
-                <div style="opacity: .6; font-size: 12px; margin-top: 4px">LLM / AI · {{ formattedRange }} · qwen3.5:27b</div>
-              </template>
-              <template v-else>
-                <div style="font-weight: var(--mn-font-heading-weight); font-family: var(--mn-font-heading); font-size: 15px">
-                  {{ store.concepts.length }} concepts · 559 papers
-                </div>
-                <div style="opacity: .6; font-size: 12px; margin-top: 4px">Dec 29–31 2024 · qwen3.5:27b extraction</div>
-              </template>
+              <div style="font-weight: var(--mn-font-heading-weight); font-family: var(--mn-font-heading); font-size: 15px">
+                <template v-if="globalStats">
+                  {{ globalStats.concept_count.toLocaleString() }} concepts · {{ formattedEdges }} edges · {{ globalStats.total_papers.toLocaleString() }} papers
+                </template>
+                <template v-else>loading…</template>
+              </div>
+              <div style="opacity: .6; font-size: 12px; margin-top: 4px">LLM / AI · {{ formattedRange }}</div>
+              <div style="opacity: .5; font-size: 11px; margin-top: 6px; line-height: 1.4">
+                Showing top {{ gState.topN }} of {{ SCORED_CONCEPTS }} scored concepts.
+                Extraction model for this graph is not recorded — the payload archive was
+                added after the corpus was built.
+              </div>
             </template>
             <template v-else>
               <div style="font-weight: var(--mn-font-heading-weight); font-family: var(--mn-font-heading); font-size: 15px">
@@ -285,13 +277,16 @@ const filters = [
   { value: 'stable',       label: 'Stable' },
 ]
 
-const MODEL_VIEWS = {
-  all:    { paperFrom: null,         paperTo: null,         label: 'All papers', title: 'Full corpus (qwen3.5:27b extraction)' },
-  qwen35: { paperFrom: '2024-12-29', paperTo: '2025-01-01', label: 'qwen3.5:27b', title: '559 papers Dec 29–31 2024 (qwen3.5:27b extraction)' },
-}
-const modelViews = Object.entries(MODEL_VIEWS).map(([value, m]) => ({ value, ...m }))
+// The model toggle is gone. It was a date-range slice (559 papers, Dec 29–31 2024) left
+// over from an extraction A/B, and both of its labels claimed qwen3.5:27b built the graph.
+// That claim is not supportable — see the extraction note in the dataset card below.
 
 // ── Live dataset stats (Stage 1 endpoint) for the "nothing selected" card ──
+// Only concepts with velocity and centrality scores can be drawn, and there are 436 of
+// them. The slider used to run to 1000, which implied headroom that does not exist —
+// anything past this simply returned the same nodes.
+const SCORED_CONCEPTS = 436
+
 const globalStats = ref(null)
 
 const formattedEdges = computed(() => {
@@ -461,11 +456,10 @@ function clearSelection() {
 }
 
 function loadGlobalConcepts() {
-  const { paperFrom, paperTo } = MODEL_VIEWS[gState.modelView]
-  store.fetchConcepts(gState.topN, gState.trendFilter, paperFrom, paperTo)
+  store.fetchConcepts(gState.topN, gState.trendFilter, null, null)
 }
 
-watch(() => [gState.trendFilter, gState.modelView], loadGlobalConcepts)
+watch(() => gState.trendFilter, loadGlobalConcepts)
 watch(() => gState.graphMode, (mode) => {
   clearSelection()
   if (mode === 'user') loadUserGraph()

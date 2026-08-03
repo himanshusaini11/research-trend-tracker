@@ -158,12 +158,28 @@ function activeCategories() {
     .map(([cat, n]) => ({ cat, n, color: CATEGORY_COLORS[cat] }))
 }
 
-// Fix 4 — normalize by max score so range spans 5–40px meaningfully
 let _maxScore = 1
 
+// Degree per node, recomputed whenever links change. Obsidian sizes nodes by how many
+// things link to them, not by an external score.
+let degreeById = new Map()
+
+function computeDegrees() {
+  degreeById = new Map()
+  for (const l of links) {
+    const s = typeof l.source === 'object' ? l.source.id : l.source
+    const t = typeof l.target === 'object' ? l.target.id : l.target
+    degreeById.set(s, (degreeById.get(s) ?? 0) + 1)
+    degreeById.set(t, (degreeById.get(t) ?? 0) + 1)
+  }
+}
+
+// Small and near-uniform, 3.5–10.5px. The previous 5–40px range meant a handful of nodes
+// occupied most of the canvas and everything else fought for the remainder, which is what
+// made the graph feel congested rather than structured.
 function nodeRadius(d) {
-  const normalized = d.composite_score / _maxScore
-  return Math.max(5, normalized * 35 + 5)
+  const deg = degreeById.get(d.id) ?? 0
+  return 3.5 + Math.min(Math.sqrt(deg) * 1.7, 7)
 }
 
 // Real co-occurrence edges, fetched once and cached. Two concepts are joined because the
@@ -260,9 +276,11 @@ function drawEdges() {
       ctx.strokeStyle = CANVAS_COLORS.edge
       ctx.lineWidth   = 0.8 / currentTransform.k
     } else {
-      ctx.globalAlpha = 0.3
+      // Hairlines. Edges are context here, not content — they should describe the shape
+      // of the graph without competing with the nodes for attention.
+      ctx.globalAlpha = 0.16
       ctx.strokeStyle = CANVAS_COLORS.edge
-      ctx.lineWidth   = 0.8 / currentTransform.k
+      ctx.lineWidth   = 0.6 / currentTransform.k
     }
 
     ctx.beginPath()
@@ -332,12 +350,24 @@ function drawLabels() {
   ctx.font       = `${fontSize}px Inter, system-ui, sans-serif`
   ctx.textAlign  = 'center'
 
+  // Obsidian reveals labels as you zoom in and keeps the wide view clean. Below the
+  // threshold only the hovered node, the selection and its neighbours are named; past it,
+  // the top-ranked nodes label up too.
+  const zoomedIn = currentTransform.k >= 1.25
+
   for (const node of nodes) {
-    if (!top30Ids.has(node.id) || node.x == null) continue
+    if (node.x == null) continue
+
+    const isHover = hoveredNode?.id === node.id
+    const isSel   = selectedNodeId === node.id
+    const isCon   = selectedNodeId ? connectedIds.has(node.id) : false
+    const ranked  = top30Ids.has(node.id)
+    if (!(isHover || isSel || isCon || (zoomedIn && ranked))) continue
+
     const r     = nodeRadius(node)
     const label = node.display.length > 20 ? node.display.slice(0, 19) + '…' : node.display
 
-    let alpha = 0.65
+    let alpha = isHover || isSel ? 0.95 : 0.6
     if (q && !node.id.includes(q))                          alpha = 0.08
     if (selectedNodeId && !connectedIds.has(node.id) && selectedNodeId !== node.id) alpha = 0.15
 
@@ -406,6 +436,7 @@ function buildGraph() {
   const sortedAll = [...nodes].sort((a, b) => b.composite_score - a.composite_score)
   top30Ids  = new Set(sortedAll.slice(0, 30).map(n => n.id))
   links     = edgesAmong(nodes, 200)
+  computeDegrees()
   legend.value = activeCategories()
   maxLinkWeight = Math.max(...links.map(l => l.weight), 1)
 
@@ -417,20 +448,16 @@ function buildGraph() {
   simulation = d3.forceSimulation(nodes)
     .alphaDecay(0.02)
     .force('link',    d3.forceLink(links).id(d => d.id).distance(60).strength(0.3))
-    .force('charge',  d3.forceManyBody().strength(-150))
-    .force('center',  d3.forceCenter(canvasW / 2, canvasH / 2).strength(0.3))
-    .force('x',       d3.forceX(canvasW / 2).strength(0.08))
-    .force('y',       d3.forceY(canvasH / 2).strength(0.08))
-    .force('collide', d3.forceCollide(d => nodeRadius(d) + 12))
-    .on('tick', () => {
-      // Clamp nodes inside canvas bounds with padding equal to their radius
-      for (const d of nodes) {
-        const r = nodeRadius(d)
-        if (d.x != null) d.x = Math.max(r, Math.min(canvasW - r, d.x))
-        if (d.y != null) d.y = Math.max(r, Math.min(canvasH - r, d.y))
-      }
-      redraw()
-    })
+    .force('charge',  d3.forceManyBody().strength(-70).distanceMax(420))
+    .force('center',  d3.forceCenter(canvasW / 2, canvasH / 2).strength(0.05))
+    .force('x',       d3.forceX(canvasW / 2).strength(0.012))
+    .force('y',       d3.forceY(canvasH / 2).strength(0.012))
+    .force('collide', d3.forceCollide(d => nodeRadius(d) + 3))
+    // No position clamping. Clamping every node into the canvas rectangle packed the
+    // layout against invisible walls, so zooming out revealed a hard rectangular edge and
+    // the graph never looked like it had grown outward. Nodes now settle wherever the
+    // forces put them; pan and zoom are how you reach the parts off-screen.
+    .on('tick', redraw)
 
   canvasSel = d3.select(canvas.value)
 
@@ -536,6 +563,7 @@ function addDeltaNodes(newConceptData) {
     const sortedAll = [...nodes].sort((a, b) => b.composite_score - a.composite_score)
     top30Ids = new Set(sortedAll.slice(0, 30).map(n => n.id))
     links    = edgesAmong(nodes, 200)
+    computeDegrees()
     maxLinkWeight = Math.max(...links.map(l => l.weight), 1)
 
     simulation.nodes(nodes)
