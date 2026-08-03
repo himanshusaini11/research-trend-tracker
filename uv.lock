@@ -2634,7 +2634,7 @@ wheels = [
 
 [[package]]
 name = "research-trend-tracker"
-version = "3.0.0"
+version = "3.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
