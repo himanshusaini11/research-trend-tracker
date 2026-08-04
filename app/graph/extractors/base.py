@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 
 from app.core.logger import get_logger
 from app.core.models import Paper
+from app.graph.extractors.dataset_validator import is_dataset_description
 from app.graph.schemas import EntityExtractionResult
 
 log = get_logger(__name__)
@@ -154,9 +155,9 @@ class BaseEntityExtractor(ABC):
 
         return EntityExtractionResult(
             arxiv_id=arxiv_id,
-            concepts=_coerce_list(data.get("concepts")),
-            methods=_coerce_list(data.get("methods")),
-            datasets=_coerce_list(data.get("datasets")),
+            concepts=coerce_list(data.get("concepts")),
+            methods=coerce_list(data.get("methods")),
+            datasets=coerce_list(data.get("datasets")),
         )
 
     def _empty(self, arxiv_id: str) -> EntityExtractionResult:
@@ -187,9 +188,30 @@ def is_placeholder(value: str) -> bool:
     return bool(_PLACEHOLDER_RE.match(stripped))
 
 
-def _coerce_list(value: object) -> list[str]:
+def coerce_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     # Strip surrogate characters — asyncpg rejects them as invalid UTF-8
     cleaned = (str(v).encode("utf-8", "ignore").decode("utf-8") for v in value if v)
     return [item for item in cleaned if not is_placeholder(item)]
+
+
+def coerce_datasets(value: object) -> list[str]:
+    """`coerce_list`, plus rejection of strings that describe rather than name.
+
+    **Deliberately not called by `_parse`.** Extraction records what the model said;
+    `extraction_archive.save_extraction` stores that verbatim so "the corpus never has
+    to be re-extracted twice" at 222.6 hours a run. Filtering at parse would be the one
+    asymmetric step in the pipeline — a deterministic filter can always be re-applied to
+    an unfiltered archive, but nothing recovers a string the archive never recorded, and
+    the false-reject rate of this very filter is unmeasurable once the evidence is gone.
+
+    Call it where datasets are read: `scripts/measure_extraction_quality.py` today, and
+    whatever builds `EVALUATES_ON` edges out of `paper_extractions` later.
+
+    Datasets carry a constraint the other two fields do not — the value has to be a
+    proper name, because a dataset is only useful downstream if it identifies one
+    dataset. "Benchmark Datasets" is a legitimate concept and a useless dataset, which
+    is why this is separate from `coerce_list` rather than folded into it.
+    """
+    return [item for item in coerce_list(value) if not is_dataset_description(item)]

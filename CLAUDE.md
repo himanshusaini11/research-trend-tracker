@@ -738,6 +738,20 @@ zero-fill, and stale rows surviving across runs.
 - **`method one` appears in 10,564 papers** — the extractor copies literal example values
   out of its own prompt schema (also `concept one`, `concept two`). Filter these before
   trusting any concept ranking. Same failure mode as `"time_horizon_months": 12`.
+- **Dataset strings are descriptions far more often than names.** All four values in
+  `paper_extractions` are paraphrases ("Real-World E-commerce Platforms"), which is what
+  made the retracted "+144% dataset recovery" figure look real — it counted strings.
+  `app/graph/extractors/dataset_validator.py` rejects them deterministically (collective
+  tail / leading vagueness / wholly generic vocabulary), exposed as `coerce_datasets`.
+  **Apply it at consumption, never in `_parse`** — the archive must stay verbatim, since
+  a deterministic filter can be re-applied to unfiltered rows but nothing recovers a
+  string that was never recorded, and re-extraction costs 222.6 h. Concepts and methods
+  are NOT filtered by it — "Benchmark Datasets" is a fine concept and a useless dataset.
+- **Both extractor paths now share `coerce_list`.** `app/graph/entity_extractor.py`
+  (the one the Airflow DAG imports) had its own copy with no placeholder filter and no
+  surrogate stripping, so scheduled ingestion was still writing `method one`. The
+  duplicate is gone; `app/graph/extractors/base.py` owns both helpers, and they are
+  public because two modules use them.
 - **86.5% of extracted concepts are singletons** (982,884 of 1,136,239). Always apply a
   mention floor; `min_mentions=10` leaves 18,650.
 - **Do NOT use `mean(diffs(x))` as a trend estimator.** It telescopes to

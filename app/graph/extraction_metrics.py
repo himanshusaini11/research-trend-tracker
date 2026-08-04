@@ -9,8 +9,9 @@ machine time? That depends on how much the uncapped prompt actually recovers, wh
 nobody has measured.
 
 Placeholders are counted *unfiltered* here on purpose. Production now drops schema
-echoes silently in `_coerce_list`; measurement needs to see how often the model emits
-them, because that rate is what justifies keeping the filter.
+echoes silently in `coerce_list`; measurement needs to see how often the model emits
+them, because that rate is what justifies keeping the filter. The same applies to
+dataset descriptions dropped by `coerce_datasets`.
 """
 from __future__ import annotations
 

@@ -7,7 +7,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
 from app.core.models import Paper
-from app.graph.extractors.base import BaseEntityExtractor, _coerce_list, build_user_prompt
+from app.graph.extractors.base import (
+    BaseEntityExtractor,
+    build_user_prompt,
+    coerce_datasets,
+    coerce_list,
+)
 from app.graph.extractors.ollama import OllamaExtractor
 from app.graph.schemas import EntityExtractionResult
 
@@ -110,30 +115,78 @@ def test_parse_keeps_real_concepts_that_resemble_placeholders() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _coerce_list
+# Dataset description rejection
 # ---------------------------------------------------------------------------
 
-def test_coerce_list_returns_list_of_strings() -> None:
-    result = _coerce_list(["Neural Networks", "Transformers"])
+def test_parse_keeps_dataset_descriptions_for_the_archive() -> None:
+    """`_parse` must NOT apply the dataset validator.
+
+    `extraction_archive.save_extraction` stores `_parse` output, and its whole purpose is
+    that "the corpus never has to be re-extracted twice" — 222.6 hours per run. Filtering
+    here would be the one asymmetric operation in the pipeline: a deterministic filter
+    can always be re-applied to an unfiltered archive, but nothing recovers a string the
+    archive never recorded. Descriptions are dropped by `coerce_datasets` at the point
+    something reads them instead.
+    """
+    ex = _ConcreteExtractor()
+    result = ex._parse(
+        "2401.00001",
+        '{"concepts": [], "methods": [],'
+        ' "datasets": ["Several Real-World Recommendation Datasets", "ImageNet"]}',
+    )
+
+    assert result.datasets == ["Several Real-World Recommendation Datasets", "ImageNet"]
+
+
+def test_coerce_datasets_drops_descriptions_but_keeps_names() -> None:
+    """The consumption-time filter. "Several Real-World Recommendation Datasets" was
+    counted as a recovered dataset once; it names nothing."""
+    assert coerce_datasets(
+        ["Several Real-World Recommendation Datasets", "ImageNet",
+         "real-world datasets", "CIFAR-10"]
+    ) == ["ImageNet", "CIFAR-10"]
+
+
+def test_coerce_datasets_still_drops_schema_placeholders() -> None:
+    """It composes with `coerce_list` rather than replacing it."""
+    assert coerce_datasets(["Dataset One", "SQuAD"]) == ["SQuAD"]
+
+
+def test_coerce_list_does_not_apply_the_dataset_filter() -> None:
+    """The validator is tuned for proper names, so it rejects strings that are perfectly
+    good concepts. "Benchmark Datasets" is a real research topic and a useless dataset
+    name, so only `coerce_datasets` may reject it."""
+    assert coerce_list(["Benchmark Datasets", "Several Sampling Strategies"]) == [
+        "Benchmark Datasets",
+        "Several Sampling Strategies",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# coerce_list
+# ---------------------------------------------------------------------------
+
+def testcoerce_list_returns_list_of_strings() -> None:
+    result = coerce_list(["Neural Networks", "Transformers"])
     assert result == ["Neural Networks", "Transformers"]
 
 
-def test_coerce_list_non_list_returns_empty() -> None:
-    assert _coerce_list("not a list") == []
-    assert _coerce_list(None) == []
-    assert _coerce_list(42) == []
+def testcoerce_list_non_list_returns_empty() -> None:
+    assert coerce_list("not a list") == []
+    assert coerce_list(None) == []
+    assert coerce_list(42) == []
 
 
-def test_coerce_list_filters_empty_values() -> None:
-    result = _coerce_list(["Valid", "", None, "Also valid"])
+def testcoerce_list_filters_empty_values() -> None:
+    result = coerce_list(["Valid", "", None, "Also valid"])
     assert "Valid" in result
     assert "Also valid" in result
     assert "" not in result
 
 
-def test_coerce_list_strips_surrogates() -> None:
+def testcoerce_list_strips_surrogates() -> None:
     # Surrogate chars (U+D800-U+DFFF) should be stripped
-    result = _coerce_list(["\ud83d\ude00valid"])  # surrogate + "valid"
+    result = coerce_list(["\ud83d\ude00valid"])  # surrogate + "valid"
     assert all(r.isascii() or r.isprintable() for r in result)
 
 

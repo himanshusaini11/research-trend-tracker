@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logger import get_logger
 from app.core.models import Paper
+from app.graph.extractors.base import coerce_list
 from app.graph.schemas import EntityExtractionResult
 
 log = get_logger(__name__)
@@ -116,14 +117,7 @@ class EntityExtractor:
 
         return EntityExtractionResult(
             arxiv_id=arxiv_id,
-            concepts=_coerce_list(data.get("concepts")),
-            methods=_coerce_list(data.get("methods")),
-            datasets=_coerce_list(data.get("datasets")),
+            concepts=coerce_list(data.get("concepts")),
+            methods=coerce_list(data.get("methods")),
+            datasets=coerce_list(data.get("datasets")),
         )
-
-
-def _coerce_list(value: object) -> list[str]:
-    """Accept a list of strings, or return [] for any other type."""
-    if isinstance(value, list):
-        return [str(v) for v in value if v]
-    return []
