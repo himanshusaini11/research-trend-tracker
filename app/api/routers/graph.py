@@ -72,8 +72,27 @@ class GraphStats(BaseModel):
     total_papers: int
     concept_count: int
     edge_count: int
+    """Live edges only. See `_LIVE_EDGE_COUNT_CYPHER` for what is excluded."""
     date_range_start: str | None
     date_range_end: str | None
+
+
+# CO_OCCURS_WITH is excluded deliberately. It holds 7.18M of the graph's ~9.6M edges,
+# and every one of them is untrustworthy: the label is deprecated (CLAUDE.md §14),
+# covers only papers up to 2024-12-31 — 43% of the corpus — carries no weights, and
+# multiplied on re-runs because the old per-paper builder was not idempotent. Counting
+# it made the frontend header claim ~9.6M edges while the same page reported the honest
+# 713,680 co-occurrence figure ten lines below. Live co-occurrence now lives in the
+# relational `concept_cooccurrence` table, not in AGE.
+#
+# Written as an exclusion rather than a MENTIONS/USES_METHOD allowlist so that a new
+# edge type — EVALUATES_ON is the next one planned — is counted the day it is created
+# instead of being silently omitted until someone remembers this query exists.
+_LIVE_EDGE_COUNT_CYPHER = (
+    "SELECT * FROM cypher('research_graph', $$ "
+    "MATCH ()-[e]->() WHERE type(e) <> 'CO_OCCURS_WITH' RETURN count(e) "
+    "$$) AS (cnt agtype)"
+)
 
 
 @router.get("/top-concepts", response_model=list[ConceptSignal])
@@ -283,13 +302,7 @@ async def graph_stats(
         ).first()
         concept_count = int(_strip_agtype(str(concept_row[0]))) if concept_row else 0
 
-        edge_row = (
-            await conn.exec_driver_sql(
-                "SELECT * FROM cypher('research_graph', $$ "
-                "MATCH ()-[e]->() RETURN count(e) "
-                "$$) AS (cnt agtype)"
-            )
-        ).first()
+        edge_row = (await conn.exec_driver_sql(_LIVE_EDGE_COUNT_CYPHER)).first()
         edge_count = int(_strip_agtype(str(edge_row[0]))) if edge_row else 0
     except Exception as exc:
         log.warning("graph_stats_age_unavailable", error=str(exc))

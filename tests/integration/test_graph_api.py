@@ -139,6 +139,25 @@ async def test_graph_stats_returns_counts(
     assert body["date_range_end"] is None
 
 
+def test_edge_count_query_excludes_deprecated_cooccurrence() -> None:
+    """`edge_count` must not include CO_OCCURS_WITH.
+
+    That label holds 7.18M of the graph's ~9.6M edges but is deprecated (CLAUDE.md §14):
+    it covers only papers to 2024-12-31 — 43% of the corpus — carries no weights, and
+    multiplies on re-runs because the old builder was not idempotent. Counting it made
+    the frontend header claim ~9.6M edges when the live figure is 2,483,586, and the
+    same page states the honest 713,680 co-occurrence count ten lines further down.
+
+    Asserted against the query text because the integration fixture runs plain
+    postgres:16 with no AGE extension, so `edge_count` is 0 there and the behaviour
+    cannot be exercised end to end. Removing the filter fails this test.
+    """
+    from app.api.routers.graph import _LIVE_EDGE_COUNT_CYPHER
+
+    assert "CO_OCCURS_WITH" in _LIVE_EDGE_COUNT_CYPHER
+    assert "<>" in _LIVE_EDGE_COUNT_CYPHER
+
+
 async def test_graph_stats_unauthenticated(test_client: AsyncClient) -> None:
     resp = await test_client.get("/graph/stats")
     assert resp.status_code == 401
