@@ -68,7 +68,7 @@ async def test_extract_empty_datasets() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_missing_keys_return_empty_lists() -> None:
-    """If Ollama omits a key, _coerce_list should return []."""
+    """If Ollama omits a key, coerce_list should return []."""
     payload = {"concepts": ["neural net"]}  # methods and datasets absent
     mock_client = _make_client({"response": json.dumps(payload)})
 
@@ -77,6 +77,42 @@ async def test_extract_missing_keys_return_empty_lists() -> None:
 
     assert result.methods == []
     assert result.datasets == []
+
+
+@pytest.mark.asyncio
+async def test_extract_keeps_dataset_descriptions_for_the_archive() -> None:
+    """Same contract as the pluggable backends: extraction records what the model said.
+    The dataset validator runs at consumption, so re-extraction is never needed to
+    revisit a filtering decision."""
+    payload = {
+        "concepts": [],
+        "methods": [],
+        "datasets": ["several public benchmarks", "ImageNet"],
+    }
+    mock_client = _make_client({"response": json.dumps(payload)})
+
+    with patch("app.graph.entity_extractor.httpx.AsyncClient", return_value=mock_client):
+        result = await _extractor().extract("2401.00010", "T", "A")
+
+    assert result.datasets == ["several public benchmarks", "ImageNet"]
+
+
+@pytest.mark.asyncio
+async def test_extract_drops_schema_placeholders() -> None:
+    """The DAG path never had the placeholder filter the pluggable backends got, which
+    is how `method one` reached 10,564 papers. Sharing one coercion helper closes it."""
+    payload = {
+        "concepts": ["Concept One", "Graph Neural Networks"],
+        "methods": ["Method One"],
+        "datasets": [],
+    }
+    mock_client = _make_client({"response": json.dumps(payload)})
+
+    with patch("app.graph.entity_extractor.httpx.AsyncClient", return_value=mock_client):
+        result = await _extractor().extract("2401.00011", "T", "A")
+
+    assert result.concepts == ["Graph Neural Networks"]
+    assert result.methods == []
 
 
 @pytest.mark.asyncio

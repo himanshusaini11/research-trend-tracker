@@ -39,6 +39,9 @@ from app.core.config import settings  # noqa: E402
 from app.core.database import AsyncSessionLocal  # noqa: E402
 from app.graph.extraction_metrics import compare, summarize  # noqa: E402
 from app.graph.extractors.base import build_user_prompt, strip_wrapping  # noqa: E402
+from app.graph.extractors.dataset_validator import (  # noqa: E402
+    is_dataset_description,
+)
 from app.graph.schemas import EntityExtractionResult  # noqa: E402
 
 # Total papers in the corpus, used to extrapolate a full re-extraction estimate.
@@ -84,7 +87,7 @@ def _legacy_prompt(paper: SimpleNamespace) -> str:
 def _parse_unfiltered(arxiv_id: str, raw: str) -> EntityExtractionResult | None:
     """Parse model output *without* dropping placeholders.
 
-    Production filters schema echoes in `_coerce_list`; measuring their rate requires
+    Production filters schema echoes in `coerce_list`; measuring their rate requires
     seeing them. Returns None when the response is not usable JSON, so malformed
     responses are counted rather than silently becoming empty extractions.
     """
@@ -247,12 +250,19 @@ async def main() -> None:
 
     # Counts are what hid the dataset defect: the capped prompt scored 0.41/paper and
     # the uncapped one 1.00, which looked like recovery until the strings turned out to
-    # be paraphrases like "Several Real-World Recommendation Datasets". Print them.
+    # be paraphrases like "Several Real-World Recommendation Datasets". Print them, and
+    # mark the ones production now drops — this arm parses unfiltered, so a `gained
+    # datasets` figure that is mostly REJECT rows is the same mistake being made again.
     for label, results in (("BASELINE", base_results), ("CANDIDATE", cand_results)):
         values = [d for r in results.values() for d in r.datasets]
-        print(f"\n{label} dataset strings ({len(values)} total, showing up to 25):")
+        rejected = sum(1 for v in values if is_dataset_description(v))
+        print(
+            f"\n{label} dataset strings ({len(values)} total, "
+            f"{rejected} description-shaped, showing up to 25):"
+        )
         for value in values[:25]:
-            print(f"    {value}")
+            mark = "REJECT" if is_dataset_description(value) else "  keep"
+            print(f"    {mark}  {value}")
 
     per_paper = cand_time / max(len(papers), 1)
     hours = _CORPUS_SIZE * per_paper / 3600
