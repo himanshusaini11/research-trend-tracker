@@ -1,7 +1,7 @@
 # Custom Postgres 16 + TimescaleDB + Apache AGE image.
 # AGE must be compiled from source on top of the TimescaleDB image.
 # Base image is Alpine Linux — use apk, not apt-get.
-FROM timescale/timescaledb:latest-pg16
+FROM timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
 
 # Install build-time deps (virtual group so they can be removed in one RUN)
 RUN apk add --no-cache --virtual .build-deps \
