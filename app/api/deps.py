@@ -13,6 +13,7 @@ from app.core.cache import get_redis
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.exceptions import AuthenticationError
+from app.core.login_limiter import LoginLimiter
 from app.core.rate_limiter import RateLimiter
 from app.core.security import verify_token
 
@@ -110,3 +111,9 @@ async def get_rate_limiter(
     redis: Redis = Depends(get_redis),  # type: ignore[type-arg]
 ) -> RateLimiter:
     return RateLimiter(redis)
+
+
+async def get_login_limiter(
+    redis: Redis = Depends(get_redis),  # type: ignore[type-arg]
+) -> LoginLimiter:
+    return LoginLimiter(redis)

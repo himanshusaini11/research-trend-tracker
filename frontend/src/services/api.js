@@ -3,6 +3,8 @@ import { useAuthStore } from '../stores/auth'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
+const LOGIN_PATH = '/api/auth/login'
+
 const client = axios.create({ baseURL: BASE_URL })
 
 client.interceptors.request.use((config) => {
@@ -13,11 +15,12 @@ client.interceptors.request.use((config) => {
   return config
 })
 
-// On 401: clear token and redirect to landing page
+// On 401: clear token and redirect to landing page. Not for the login request itself: there
+// it means a wrong password, and a reload would lose the message.
 client.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && err.config?.url !== LOGIN_PATH) {
       const auth = useAuthStore()
       auth.clear()
       window.location.href = '/'
@@ -29,7 +32,7 @@ client.interceptors.response.use(
 export default {
   // ── Auth ──────────────────────────────────────────────────────────────────
   async login(email, password) {
-    const { data } = await client.post('/api/auth/login', { email, password })
+    const { data } = await client.post(LOGIN_PATH, { email, password })
     return data
   },
 

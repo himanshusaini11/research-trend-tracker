@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = 60
 
     # -------------------------------------------------------------------------
+    # Passwords and failed logins
+    # -------------------------------------------------------------------------
+    password_min_length: int = 12  # characters, checked when registering only
+    password_max_bytes: int = Field(default=72, le=72, description="bcrypt reads no more than 72")
+    login_max_failures: int = 5       # per email, before the block
+    login_window_seconds: int = 900   # from the first failure to the end of the block
+    login_timeout_seconds: float = 1.5  # the whole login, so it answers within 2 s
+
+    # -------------------------------------------------------------------------
     # API keys (alternative auth)
     # -------------------------------------------------------------------------
     api_key_header: str = "X-API-Key"
