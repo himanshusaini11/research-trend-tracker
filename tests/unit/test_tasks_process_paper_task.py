@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -171,6 +170,7 @@ def test_process_user_paper_success_deletes_pdf() -> None:
         mock_path_cls.return_value.unlink = mock_unlink
         result = process_user_paper(job_id)
 
+    assert result["status"] == "complete"
     mock_unlink.assert_called_once_with(missing_ok=True)
 
 

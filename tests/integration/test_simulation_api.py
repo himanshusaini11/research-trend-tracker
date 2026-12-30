@@ -5,7 +5,6 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 

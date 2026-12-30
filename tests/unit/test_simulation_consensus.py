@@ -1,7 +1,6 @@
 """Unit tests for app/simulation/consensus.py."""
 from __future__ import annotations
 
-import pytest
 
 from app.graph.schemas import AgentOpinion
 from app.simulation.consensus import (

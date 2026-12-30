@@ -1,9 +1,8 @@
 """Unit tests for app/tasks/embed_papers.py — all DB/embedding calls mocked."""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
-import pytest
 
 
 def _make_engine_session(rows=None, session=None):

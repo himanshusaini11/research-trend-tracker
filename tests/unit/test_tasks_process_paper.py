@@ -1,7 +1,6 @@
 """Unit tests for pure functions in app/tasks/process_paper.py"""
 from __future__ import annotations
 
-import pytest
 
 from app.tasks.process_paper import _build_edges, _extract_concepts
 

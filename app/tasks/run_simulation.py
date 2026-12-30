@@ -9,7 +9,6 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.celery_app import celery_app
-from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_sync_engine
 from app.graph.schemas import PredictionReport, SimulationReport
 from app.simulation.runner import SimulationRunner
