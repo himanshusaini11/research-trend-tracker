@@ -6,6 +6,7 @@
 # Ports chosen to avoid conflicts with the app stack:
 #   airflow-postgres → 5433  (app postgres on 5432)
 #   airflow-redis    → 6380  (app redis   on 6379)
+# Secrets come from .env. Four of them are for Airflow only — see .env.example.
 
 x-airflow-common: &airflow-common
   image: apache/airflow:3.1.8
@@ -14,29 +15,30 @@ x-airflow-common: &airflow-common
     - .env.params
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: CeleryExecutor
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres/airflow
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?set it in .env}@airflow-postgres/airflow
     AIRFLOW__CELERY__BROKER_URL: redis://airflow-redis:6379/0
-    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@airflow-postgres/airflow
-    AIRFLOW__CORE__FERNET_KEY: "79GgSWNVflIzO3dofu-0_HQPhMxhQZDOJjDfqOSKGD4="
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:?set it in .env}@airflow-postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set it in .env}
     AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
-    AIRFLOW__API_SERVER__SECRET_KEY: airflow-dev-secret
+    AIRFLOW__API_SERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?set it in .env}
     # Shared JWT secret for Task Execution API (scheduler→worker→api-server)
     # Must be the same across all containers — without it each generates a random
     # key, causing "Signature verification failed" when worker calls api-server.
-    AIRFLOW__API_AUTH__JWT_SECRET: airflow-dev-execution-jwt-secret
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set it in .env}
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     # Airflow 3.x Task Execution API — workers call back to the api-server
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-webserver:8080/execution/
-    AIRFLOW__SIMPLE_AUTH_MANAGER__PASSWORDS: '{"admin": "admin"}'
-    AIRFLOW_CONN_POSTGRES_RTT: postgresql+psycopg2://rtt:changeme@host.docker.internal:5432/rtt
+    # No admin password is set here, because Airflow 3.1.8 reads none from its settings.
+    # It makes a random one and prints it in the airflow-webserver log:
+    # "Password for user 'admin'".
     # RTT app settings — overrides .env.params defaults so containers reach host services
     OLLAMA_URL: http://host.docker.internal:11434
     POSTGRES_HOST: host.docker.internal
     POSTGRES_PORT: "5432"
     POSTGRES_USER: rtt
-    POSTGRES_PASSWORD: changeme
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
     POSTGRES_DB: rtt
-    JWT_SECRET: airflow-dev-jwt-secret
+    JWT_SECRET: ${JWT_SECRET:?set it in .env}
     # Make our app package importable
     PYTHONPATH: /opt/airflow
     # Install app deps at container startup (acceptable for dev)
@@ -53,6 +55,7 @@ x-airflow-common: &airflow-common
       pgvector>=0.3
       sqlalchemy>=2.0
       networkx>=3.0
+      langgraph>=1.1.5,<1.2.0
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./airflow/plugins:/opt/airflow/plugins
@@ -69,7 +72,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?set it in .env}
       POSTGRES_DB: airflow
     ports:
       - "5433:5432"
