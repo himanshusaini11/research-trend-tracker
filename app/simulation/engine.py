@@ -241,8 +241,10 @@ async def synthesize_node(state: SimulationState) -> SimulationState:
 # Graph construction (compiled once at import time)
 # ---------------------------------------------------------------------------
 
-def _build_graph() -> StateGraph:
-    g: StateGraph = StateGraph(SimulationState)
+def _build_graph() -> StateGraph[SimulationState, None, SimulationState, SimulationState]:
+    g: StateGraph[SimulationState, None, SimulationState, SimulationState] = (
+        StateGraph(SimulationState)
+    )
     g.add_node("scatter", scatter_node)
     g.add_node("gather", gather_node)
     g.add_node("loop", loop_node)
@@ -289,9 +291,10 @@ async def run_direction_simulation(
         "consensus_reached": False,
         "final_report": None,
     }
-    final_state: SimulationState = await _compiled_graph.ainvoke(initial_state)
-    if final_state["final_report"] is None:
+    final_state = await _compiled_graph.ainvoke(initial_state)
+    final_report: AdoptionReport | None = final_state["final_report"]
+    if final_report is None:
         raise RuntimeError(
             f"Simulation produced no report for direction: {direction!r}"
         )
-    return final_state["final_report"]
+    return final_report

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import networkx as nx  # type: ignore[import-untyped]
-from sqlalchemy import delete
+from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logger import get_logger
@@ -122,7 +122,7 @@ class BridgeNodeDetector:
         # across three runs were found polluting the live table.
         await session.execute(delete(BridgeNodeScore))
         if rows_to_upsert:
-            await session.execute(BridgeNodeScore.__table__.insert(), rows_to_upsert)
+            await session.execute(insert(BridgeNodeScore), rows_to_upsert)
 
         log.info(
             "bridge_node_detector_done",

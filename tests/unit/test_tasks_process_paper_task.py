@@ -247,6 +247,27 @@ def test_process_user_paper_empty_text_raises_and_marks_failed() -> None:
 # process_user_paper — DB exception in error handler
 # ---------------------------------------------------------------------------
 
+def test_process_user_paper_without_a_file_path_fails_as_no_text() -> None:
+    """upload_path is NULL once a PDF is cleaned up. The job must fail, not complete."""
+    from app.tasks.process_paper import process_user_paper
+
+    job_id = str(uuid.uuid4())
+    paper_id = uuid.uuid4()
+    job = _make_job(job_id, paper_id)
+    paper = _make_paper(paper_id, uuid.uuid4())
+    paper.upload_path = None
+    engine, db, fake_get_session = _make_engine_and_session(job, paper)
+
+    with patch("app.tasks.process_paper._get_session", fake_get_session):
+        with pytest.raises(ValueError, match="^PDF contains no extractable text$"):
+            process_user_paper(job_id)
+
+    assert job.status != "complete"
+    db.add_all.assert_not_called()
+    db.rollback.assert_called_once()
+    db.close.assert_called_once()
+
+
 def test_process_user_paper_double_failure_still_closes_session() -> None:
     """Exception in the failure handler is swallowed; session still closed."""
     from app.tasks.process_paper import process_user_paper

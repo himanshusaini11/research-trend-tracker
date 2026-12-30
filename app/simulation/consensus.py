@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import statistics
+from typing import Literal
 
 from app.graph.schemas import AgentOpinion
 
@@ -52,7 +53,7 @@ def extract_death_valleys(opinions: list[AgentOpinion]) -> list[str]:
     return [c for c, count in concern_counts.items() if count >= 2]
 
 
-def verdict_from_consensus(consensus: float) -> str:
+def verdict_from_consensus(consensus: float) -> Literal["likely", "contested", "unlikely"]:
     """Map a consensus score to a human-readable adoption verdict."""
     if consensus >= 0.75:
         return "likely"

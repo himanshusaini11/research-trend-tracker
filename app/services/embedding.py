@@ -24,9 +24,9 @@ async def get_embedding(text: str) -> list[float]:
         raise EmbeddingError(f"Failed to embed text: {exc}") from exc
 
 
-async def get_embeddings_batch(texts: list[str]) -> list[float | None]:
+async def get_embeddings_batch(texts: list[str]) -> list[list[float] | None]:
     """Return embeddings for a batch of texts. Returns None for any failed item."""
-    results: list[float | None] = []
+    results: list[list[float] | None] = []
     url = f"{settings.ollama_url}/api/embed"
     async with httpx.AsyncClient(timeout=settings.ollama_request_timeout_seconds) as client:
         for text in texts:

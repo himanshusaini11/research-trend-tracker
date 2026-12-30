@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analytics.concept_series import (
@@ -223,9 +223,7 @@ class VelocityTracker:
             for r in results
         }
         if by_name:
-            await session.execute(
-                VelocityScore.__table__.insert(), list(by_name.values())
-            )
+            await session.execute(insert(VelocityScore), list(by_name.values()))
 
 
 def _period_start(day: date, bucket: Bucket) -> date:

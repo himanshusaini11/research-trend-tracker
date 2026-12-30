@@ -23,8 +23,9 @@ indistinguishable from running them once.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any, cast
 
-from sqlalchemy import text
+from sqlalchemy import CursorResult, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logger import get_logger
@@ -105,7 +106,8 @@ class ConceptMaterializer:
         await conn.exec_driver_sql('SET search_path = ag_catalog, "$user", public')
 
         await session.execute(text("DELETE FROM concept_mentions"))
-        result = await session.execute(text(_MENTIONS_SQL))
+        # Session.execute is typed as Result, but DML returns a CursorResult, which has rowcount.
+        result = cast(CursorResult[Any], await session.execute(text(_MENTIONS_SQL)))
         written = result.rowcount or 0
 
         log.info("concept_materializer_mentions_done", rows_written=written)
@@ -130,11 +132,14 @@ class ConceptMaterializer:
             Number of edges written.
         """
         await session.execute(text("DELETE FROM concept_cooccurrence"))
-        result = await session.execute(
-            text(_COOCCURRENCE_SQL).bindparams(
-                min_mentions=min_mentions,
-                computed_at=datetime.now(UTC),
-            )
+        result = cast(
+            CursorResult[Any],
+            await session.execute(
+                text(_COOCCURRENCE_SQL).bindparams(
+                    min_mentions=min_mentions,
+                    computed_at=datetime.now(UTC),
+                )
+            ),
         )
         written = result.rowcount or 0
 
