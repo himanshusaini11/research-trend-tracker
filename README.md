@@ -187,7 +187,7 @@ User PDF → Celery Worker → PyMuPDF + TF-IDF → UserConcepts
 | ORM | SQLAlchemy | ≥2.0.48 | `mapped_column` style, async engine |
 | Driver | asyncpg / psycopg2 | ≥0.31 / 2.9 | asyncpg for app, psycopg2 for Alembic |
 | Migrations | Alembic | ≥1.18.4 | 14 migrations including AGE + upload + simulation tables |
-| Database | PostgreSQL 16 + TimescaleDB | latest-pg16 | hypertables for time-series tables |
+| Database | PostgreSQL 16 + TimescaleDB | 2.32.3-pg16 | hypertables for time-series tables |
 | Graph DB | Apache AGE | 1.6.0-rc0 | openCypher extension on Postgres |
 | Vector / RAG | pgvector | — | cosine semantic search + ARIS grounding |
 | Graph lib | networkx | ≥3.0 | betweenness centrality for bridge nodes |
@@ -204,10 +204,10 @@ User PDF → Celery Worker → PyMuPDF + TF-IDF → UserConcepts
 | Citations | Semantic Scholar API | — | 100 req/5 min free tier |
 | Scheduler | Apache Airflow | 3.1.8 | docker-compose.airflow.yml |
 | MCP | FastMCP | ≥3.1.0 | 7 tools total (incl. 2 ARIS simulation tools) |
-| Observability | Prometheus + Grafana | — | prometheus-fastapi-instrumentator |
+| Observability | Prometheus | 3.17.0 | prometheus-fastapi-instrumentator |
 | Logging | structlog | ≥25.5.0 | JSON, request_id / module / duration |
 | Auth | python-jose + bcrypt | ≥3.5 / 4.x | JWT HS256, direct bcrypt |
-| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 655 tests; 90% coverage, CI gate 80% |
+| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 681 tests; 91% coverage, CI gate 80% |
 | Dashboard | Streamlit + Plotly | ≥1.55 / 6.6 | Dark theme, auto-auth |
 | Package mgmt | uv | — | Always use `uv`, never `pip` |
 
@@ -220,7 +220,7 @@ User PDF → Celery Worker → PyMuPDF + TF-IDF → UserConcepts
 
 ## Quick Start
 
-**Prerequisites:** Docker, Python 3.12, [uv](https://github.com/astral-sh/uv),
+**Prerequisites:** Docker, Python 3.12, [uv](https://github.com/astral-sh/uv), Node 24,
 [Ollama](https://ollama.com/download) (native install recommended)
 
 ```bash
@@ -228,8 +228,16 @@ git clone https://github.com/himanshusaini11/research-trend-tracker.git
 cd research-trend-tracker
 uv sync
 cp .env.example .env
-# Edit .env — set POSTGRES_PASSWORD, JWT_SECRET, and OLLAMA_SIMULATION_MODEL at minimum
 ```
+
+Then open `.env` and set two secrets. Both are blank, and nothing starts until they are set:
+
+```bash
+openssl rand -hex 24    # paste the result behind POSTGRES_PASSWORD=
+openssl rand -hex 32    # paste the result behind JWT_SECRET=
+```
+
+The model names need no setting: the committed `.env.params` has them.
 
 ### 1. Start backing services
 
@@ -265,13 +273,32 @@ npm run dev
 
 ### 5. Backfill papers and build the knowledge graph
 
-```bash
-uv run python scripts/backfill_historical.py \
-  --start-date 2024-10-01 --end-date 2024-12-31 \
-  --categories cs.CL,cs.AI --no-semantic
+Run these four in this order. The first one asks for a small set on purpose: one category over
+eight whole weeks, 281 papers. Velocity compares whole weeks, so a few days of papers give none.
 
-uv run python scripts/run_graph_pipeline.py
+```bash
+# 1. Fetch the papers. If it ends with "No papers found", look for a warning above that: arXiv
+#    may be limiting requests (429). Wait ten minutes, then try again.
+uv run python scripts/backfill_historical.py \
+  --start-date 2024-11-04 --end-date 2024-12-30 \
+  --categories cs.NE --no-semantic
+
+# 2. Let the model read every paper. This is the slow step: 10 minutes
+#    on the Apple Silicon Mac it was tested on.
+uv run python scripts/run_graph_pipeline.py --skip-analysis --skip-prediction
+
+# 3. Rebuild the concept tables. The full corpus uses the default of 10 mentions.
+#    So few papers need a lower number, or almost no lines are left to draw.
+uv run python scripts/rebuild_concept_graph.py --min-mentions 2
+
+# 4. Score the concepts. This comes last, because velocity reads the tables from step 3.
+uv run python scripts/run_graph_pipeline.py --skip-extraction --skip-prediction
 ```
+
+Now open http://localhost:5173 and choose **Live Demo**. The graph page shows 200
+concepts. In the test run on December 30, 2026, 69 of them had a velocity above or below zero, and
+12 lines were drawn. Most of the others first appeared in the last week, which is too short for a
+velocity. Your numbers will differ a little, because the model doesn't answer the same way twice.
 
 ### 6. Start Celery workers (uploads + simulation)
 
@@ -279,7 +306,32 @@ uv run python scripts/run_graph_pipeline.py
 uv run celery -A app.celery_app worker --concurrency=2 --loglevel=info
 ```
 
-### 7. (Optional) Streamlit dashboard
+### 7. (Optional) Prometheus
+
+```bash
+docker compose up -d prometheus
+# http://localhost:9090
+```
+
+It collects from the `app` container, so it shows the app as "down" while the API runs from
+step 3. To see it "up", stop that one and run `docker compose up -d app`.
+
+### 8. (Optional) Airflow
+
+`docker-compose.airflow.yml` needs four more secrets: `AIRFLOW_DB_PASSWORD`,
+`AIRFLOW_FERNET_KEY`, `AIRFLOW_SECRET_KEY` and `AIRFLOW_JWT_SECRET`. `.env.example` shows the
+command that makes each one.
+
+```bash
+docker compose -f docker-compose.airflow.yml up -d
+docker compose -f docker-compose.airflow.yml logs airflow-webserver | grep "Password for user"
+# http://localhost:8080 — log in as admin, with the password from that line
+```
+
+Airflow makes that password itself. The line appears about half a minute after the webserver
+starts. Both DAGs start paused.
+
+### 9. (Optional) Streamlit dashboard
 
 ```bash
 uv run streamlit run scripts/dashboard.py
@@ -292,9 +344,9 @@ uv run streamlit run scripts/dashboard.py
 
 | Variable | Default | Required | Description |
 |---|---|---|---|
-| `POSTGRES_PASSWORD` | — | **Yes** | PostgreSQL password |
-| `JWT_SECRET` | — | **Yes** | JWT HMAC signing secret |
-| `OLLAMA_SIMULATION_MODEL` | — | **Yes** | ARIS simulation model — required; missing value crashes startup |
+| `POSTGRES_PASSWORD` | — | **Yes** | PostgreSQL password, for the database and the app. Blank is refused |
+| `JWT_SECRET` | — | **Yes** | JWT HMAC signing secret. Blank is refused |
+| `OLLAMA_SIMULATION_MODEL` | `gemma4:e4b` | **Yes** | ARIS simulation model — required, but already set in the committed `.env.params` |
 | `POSTGRES_HOST` | `localhost` | No | PostgreSQL host |
 | `POSTGRES_PORT` | `5432` | No | PostgreSQL port |
 | `POSTGRES_USER` | `rtt` | No | PostgreSQL user |
@@ -303,7 +355,7 @@ uv run streamlit run scripts/dashboard.py
 | `OLLAMA_URL` | `http://localhost:11434` | No | Ollama API base URL |
 | `OLLAMA_MODEL` | `qwen3.5:27b` | No | Model for summarization, chat |
 | `OLLAMA_PREDICT_MODEL` | `qwen3.5:27b` | No | Model for prediction synthesis |
-| `OLLAMA_EXTRACTION_MODEL` | `gemma4:e4b` | **Yes** | Model for entity extraction (graph building) — required like `OLLAMA_SIMULATION_MODEL`, but already set in the committed `.env.params`; separate from `OLLAMA_MODEL` so a smaller/faster model can be used for high-volume bulk extraction without affecting chat/summarization quality |
+| `OLLAMA_EXTRACTION_MODEL` | `gemma4:e4b` | **Yes** | Model for entity extraction (graph building) — required, but already set in the committed `.env.params`; separate from `OLLAMA_MODEL` so a smaller/faster model can be used for high-volume bulk extraction without affecting chat/summarization quality |
 | `OLLAMA_REQUEST_TIMEOUT_SECONDS` | `1200` | No | LLM timeout |
 | `ARXIV_CATEGORIES` | `["cs.AI","cs.LG","cs.CL","cs.CV","cs.NE","stat.ML","cs.IR","eess.SP","eess.IV"]` | No | Categories to ingest |
 | `SEMANTIC_SCHOLAR_API_KEY` | — | No | Increases S2 rate limit |
@@ -436,10 +488,10 @@ research-trend-tracker/
 ## Running Tests
 
 ```bash
-uv run pytest tests/unit -v                       # fast; a few need Docker (485 tests)
+uv run pytest tests/unit -v                       # fast; a few need Docker (488 tests)
 uv run pytest tests/integration -v                # requires Docker (testcontainers)
 uv run pytest tests/ --cov=app --cov-report=term-missing
-# 90% coverage (655 tests, 3 of them skipped without a test database); CI gate is --cov-fail-under=80
+# 91% coverage (681 tests, 3 of them skipped without a test database); CI gate is --cov-fail-under=80
 ```
 
 ---
