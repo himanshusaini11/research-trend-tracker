@@ -22,7 +22,7 @@ document. IDs such as C1 or H4 are open findings, explained under "Where decisio
 Needs Docker, Python 3.12, `uv`, Node, and Ollama running on the host.
 
 ```bash
-uv sync --python 3.12                         # .python-version is empty (L3)
+uv sync                                       # installs Python 3.12, pinned in .python-version
 cp .env.example .env                          # then set POSTGRES_PASSWORD=changeme, as compose does (H10)
 docker compose up -d postgres redis           # the first build compiles Apache AGE and pgvector
 uv run alembic upgrade head
@@ -54,11 +54,14 @@ uv run ruff check app/ tests/
 uv run mypy app/ --ignore-missing-imports
 ```
 
-- CI runs these checks and a Docker build, and fails below 60% coverage. It is red today (H6). The
-  target is 80%.
+- CI has five jobs: Lint, Test, Database, Frontend and Build Docker image. It fails below 80%
+  coverage.
 - Integration tests build tables with `create_all` on plain Postgres and replace the rate limiter.
-  They never touch migrations, AGE, vector search or the real limiter (H15).
-- Four DAG test files fail to load: their Airflow stub lacks `airflow.providers` (H6).
+  They never touch migrations, AGE, vector search or the real limiter.
+- `tests/database` covers the first three, on a database built by the migrations. It runs in CI's
+  Database job. Elsewhere it skips, unless `RTT_TEST_DATABASE_URL` is set. It refuses port 5432 and
+  any database whose name does not end in `_test`.
+- DAG tests get Airflow from `tests/airflow_stub.py`. Its module names must match the DAG imports.
 - Assert one exact status code, never a list of acceptable ones.
 - Write ARIS tests from the expected outcome, not from what the code returns today (C1).
 - Mock every model call. There are no frontend tests.
@@ -133,7 +136,7 @@ except concept chat, which calls Ollama from the browser (M3).
 - Never switch on the Airflow DAGs. Both are set to `@daily`, and the demo uses fixed data.
 - Never run `scripts/build_cooccurrence.py`. `rebuild_concept_graph.py` replaced it.
 - Never put Ollama in a container. Containers reach it at `http://host.docker.internal:11434`.
-- Never commit secrets, `node_modules` or build output (H7 removes the `node_modules` already there).
+- Never commit secrets, `node_modules` or build output.
 - Never claim prediction accuracy, validated forecasting, commercial viability or novelty, anywhere.
 - Never show an ARIS verdict without saying it is heuristic and has no ground truth. Don't quote or
   screenshot ARIS output until C1 to C4 are fixed.

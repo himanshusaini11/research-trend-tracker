@@ -11,7 +11,7 @@
 ![Apache AGE](https://img.shields.io/badge/Apache_AGE-graph-F57F17?style=flat-square)
 ![LangGraph](https://img.shields.io/badge/LangGraph-multi--agent-1C3C3C?style=flat-square)
 ![Vue 3](https://img.shields.io/badge/Vue-3.x-42b883?style=flat-square&logo=vue.js&logoColor=white)
-![Coverage](https://img.shields.io/badge/coverage-90%25%20local%20·%2060%25%20CI%20gate-brightgreen?style=flat-square)
+[![CI](https://github.com/himanshusaini11/research-trend-tracker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/himanshusaini11/research-trend-tracker/actions/workflows/ci.yml)
 
 ---
 
@@ -207,7 +207,7 @@ User PDF → Celery Worker → PyMuPDF + TF-IDF → UserConcepts
 | Observability | Prometheus + Grafana | — | prometheus-fastapi-instrumentator |
 | Logging | structlog | ≥25.5.0 | JSON, request_id / module / duration |
 | Auth | python-jose + bcrypt | ≥3.5 / 4.x | JWT HS256, direct bcrypt |
-| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 508 tests; 90% local, CI gate 60% |
+| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 655 tests; 90% coverage, CI gate 80% |
 | Dashboard | Streamlit + Plotly | ≥1.55 / 6.6 | Dark theme, auto-auth |
 | Package mgmt | uv | — | Always use `uv`, never `pip` |
 
@@ -258,7 +258,7 @@ uv run uvicorn app.main:app --reload
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 # http://localhost:5173
 ```
@@ -425,7 +425,8 @@ research-trend-tracker/
 │                           # snapshot_db, validate_prediction, dashboard.py
 ├── tests/
 │   ├── unit/               # No DB/Redis — mock all I/O
-│   └── integration/        # testcontainers Postgres + Redis
+│   ├── integration/        # testcontainers Postgres + Redis
+│   └── database/           # Migrated Postgres with AGE + pgvector — skipped without a test URL
 ├── docs/                   # Technical_Report.md — canonical narrative
 └── infra/docker/           # Multi-stage Dockerfile + Dockerfile.postgres (AGE + pgvector)
 ```
@@ -435,10 +436,10 @@ research-trend-tracker/
 ## Running Tests
 
 ```bash
-uv run pytest tests/unit -v                       # fast, no Docker (319 tests)
+uv run pytest tests/unit -v                       # fast; a few need Docker (485 tests)
 uv run pytest tests/integration -v                # requires Docker (testcontainers)
 uv run pytest tests/ --cov=app --cov-report=term-missing
-# 90% coverage locally (508 tests); CI gate is --cov-fail-under=60
+# 90% coverage (655 tests, 3 of them skipped without a test database); CI gate is --cov-fail-under=80
 ```
 
 ---
