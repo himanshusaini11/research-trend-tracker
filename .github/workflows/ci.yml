@@ -53,7 +53,7 @@ jobs:
       # tests/database is skipped here. The Database job runs it.
       - name: Run tests with coverage
         env:
-          POSTGRES_PASSWORD: changeme
+          POSTGRES_PASSWORD: ci-only
           JWT_SECRET: ci-test-secret
         run: uv run pytest tests/ -v --cov=app --cov-fail-under=80
 
@@ -183,7 +183,7 @@ jobs:
         run: |
           docker run --rm \
             --env-file .env.params \
-            -e POSTGRES_PASSWORD=changeme \
+            -e POSTGRES_PASSWORD=ci-only \
             -e JWT_SECRET=ci-test-secret \
             research-trend-tracker:${{ github.sha }} \
             python -c "import app.main; print('image OK')"
