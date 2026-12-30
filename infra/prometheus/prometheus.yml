@@ -1,0 +1,9 @@
+# Mounted read-only into the prometheus service of docker-compose.yml.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: rtt-app
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:8000"]
