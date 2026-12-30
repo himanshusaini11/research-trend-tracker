@@ -165,8 +165,9 @@ async def test_email_is_not_stored_in_redis(
     await _login(test_client, _UNKNOWN, "wrong")
 
     key = await _only_key(test_redis)
-    assert _UNKNOWN not in key
     assert re.fullmatch(r"rtt:login:[0-9a-f]{64}", key)
+    [field] = await test_redis.hkeys(key)
+    assert re.fullmatch(r"[0-9a-f]{64}", field)
 
 
 async def test_blocked_attempt_does_not_move_the_end_of_the_block(
@@ -210,6 +211,21 @@ async def test_success_clears_the_count(test_client: AsyncClient, known_user: Us
     assert (await _login(test_client, _KNOWN, _SHORT_PASSWORD)).status_code == 200
 
     await _fail_five_times(test_client, _KNOWN)
+    assert (await _login(test_client, _KNOWN, "wrong")).status_code == 429
+
+
+async def test_login_on_another_spelling_does_not_clear_the_guesses(
+    test_client: AsyncClient, test_db: AsyncSession, known_user: User
+) -> None:
+    """Emails are matched by exact spelling, so an attacker can own KNOWN@example.com."""
+    test_db.add(User(email=_KNOWN.upper(), password_hash=known_user.password_hash))
+    await test_db.flush()
+    for _ in range(4):
+        assert (await _login(test_client, _KNOWN, "wrong")).status_code == 401
+
+    assert (await _login(test_client, _KNOWN.upper(), _SHORT_PASSWORD)).status_code == 200
+
+    assert (await _login(test_client, _KNOWN, "wrong")).status_code == 401
     assert (await _login(test_client, _KNOWN, "wrong")).status_code == 429
 
 
@@ -300,10 +316,10 @@ async def test_redis_going_silent_before_the_count_is_cleared_gives_503(
     test_redis: Redis,
     test_redis_address: tuple[str, int],
 ) -> None:
-    """The first call is answered by a real Redis. The second, a DEL, never is."""
+    """The first call is answered by a real Redis. The second, an HDEL, never is."""
     swallowed: list[bytes] = []
 
-    async def _forward_until_del(
+    async def _forward_until_hdel(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         upstream_reader, upstream_writer = await asyncio.open_connection(*test_redis_address)
@@ -314,7 +330,7 @@ async def test_redis_going_silent_before_the_count_is_cleared_gives_503(
 
         answers = asyncio.create_task(_answers())
         while data := await reader.read(4096):
-            if swallowed or b"\r\nDEL\r\n" in data:
+            if swallowed or b"\r\nHDEL\r\n" in data:
                 swallowed.append(data)
             else:
                 upstream_writer.write(data)
@@ -322,9 +338,9 @@ async def test_redis_going_silent_before_the_count_is_cleared_gives_503(
         upstream_writer.close()
         writer.close()
 
-    async with _tcp_server(_forward_until_del) as port:
+    async with _tcp_server(_forward_until_hdel) as port:
         async with _app_uses_redis_at("127.0.0.1", port):
             await _assert_503_in_time(test_client, _SHORT_PASSWORD)
 
     assert len(swallowed) == 1  # it did reach the second call
-    assert await test_redis.get(await _only_key(test_redis)) == "1"  # and the first counted
+    assert await test_redis.hvals(await _only_key(test_redis)) == ["1"]  # and the first counted

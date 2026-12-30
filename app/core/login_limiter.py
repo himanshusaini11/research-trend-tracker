@@ -13,8 +13,11 @@ from app.core.exceptions import CacheError, RateLimitExceededError
 class LoginLimiter:
     """Blocks an email after too many failed logins, until a fixed window has passed.
 
-    One counter per email, stored under a hash so that Redis never holds the address:
-        rtt:login:<sha256 of the lowercased email>  ->  attempts in this window
+    All spellings of an email share one block, but each spelling has its own counter in it.
+    Accounts are matched by exact spelling, so someone else can own "Me@example.com", and
+    their successful login must not clear the guesses made against "me@example.com":
+        rtt:login:<sha256 of the lowercased email>  ->  {sha256 of the exact email: attempts}
+    The hashes are there so that Redis never holds the address.
 
     An attempt is counted before the password is checked. Counting afterwards would let
     parallel guesses through before the first of them is recorded.
@@ -28,17 +31,18 @@ class LoginLimiter:
     async def count_attempt(self, email: str) -> None:
         """Count one attempt. Raises RateLimitExceededError when the email is blocked."""
         key = self._key(email)
+        window = settings.login_window_seconds
         try:
             async with self._redis.pipeline(transaction=True) as pipe:
-                # Only the first attempt creates the key, so only that one sets its expiry.
-                pipe.set(key, 0, ex=settings.login_window_seconds, nx=True)
-                pipe.incr(key)
+                pipe.hincrby(key, _sha256(email), 1)
+                pipe.expire(key, window, nx=True)  # the first attempt sets the end, no other
+                pipe.hvals(key)
                 pipe.pttl(key)
-                _, attempts, milliseconds_left = await pipe.execute()
+                _, _, counts, milliseconds_left = await pipe.execute()
         except (RedisError, OSError) as exc:
             raise CacheError("Could not count the login attempt", detail=str(exc)) from exc
 
-        if attempts > settings.login_max_failures:
+        if sum(int(count) for count in counts) > settings.login_max_failures:
             seconds = max(1, math.ceil(milliseconds_left / 1000))
             raise RateLimitExceededError(
                 f"Too many failed logins. Try again in {_readable(seconds)}.",
@@ -46,15 +50,19 @@ class LoginLimiter:
             )
 
     async def clear(self, email: str) -> None:
-        """Forget the attempts for this email, after a successful login."""
+        """Forget the attempts for this exact email, after a successful login."""
         try:
-            await self._redis.delete(self._key(email))
+            await self._redis.hdel(self._key(email), _sha256(email))  # type: ignore[misc]
         except (RedisError, OSError) as exc:
             raise CacheError("Could not clear the login attempts", detail=str(exc)) from exc
 
     @staticmethod
     def _key(email: str) -> str:
-        return f"rtt:login:{hashlib.sha256(email.lower().encode()).hexdigest()}"
+        return f"rtt:login:{_sha256(email.lower())}"
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def _readable(seconds: int) -> str:
