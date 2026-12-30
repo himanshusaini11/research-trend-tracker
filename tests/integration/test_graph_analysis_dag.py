@@ -9,20 +9,15 @@ velocity_scores writes) run against live Postgres.
 from __future__ import annotations
 
 import asyncio
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # ---------------------------------------------------------------------------
 # Airflow stub
 # ---------------------------------------------------------------------------
-for _m in ("airflow", "airflow.operators", "airflow.operators.python"):
-    sys.modules.setdefault(_m, MagicMock())
+from tests.airflow_stub import install_airflow_stub
 
-_DAGS_DIR = str(Path(__file__).parent.parent.parent / "airflow" / "dags")
-if _DAGS_DIR not in sys.path:
-    sys.path.insert(0, _DAGS_DIR)
+install_airflow_stub()
 
 # ---------------------------------------------------------------------------
 # Normal imports
@@ -154,8 +149,8 @@ def _make_age_mock_session(real_sf):
             real_conn = await self._real.connection()
             return _PatchedConn(real_conn)
 
-        async def execute(self, stmt):  # type: ignore[no-untyped-def]
-            return await self._real.execute(stmt)
+        async def execute(self, stmt, *args, **kwargs):  # type: ignore[no-untyped-def]
+            return await self._real.execute(stmt, *args, **kwargs)
 
         async def commit(self) -> None:
             await self._real.commit()

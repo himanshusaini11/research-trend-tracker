@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 
 from app.services.rag import PaperResult, get_context_for_text, search_similar
 

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from operator import itemgetter
 from typing import Any
 
 import httpx
@@ -19,6 +22,15 @@ from app.core.config import settings
 from app.core.models import UserConcept, UserGraphEdge, UserPaper
 
 router = APIRouter(tags=["user-graph"])
+
+
+def _top_by_weight[K](totals: Mapping[K, float], n: int) -> list[tuple[K, float]]:
+    """The n heaviest entries, heaviest first. Ties keep the order they were added in.
+
+    This is what Counter.most_common(n) does. Counter is typed for whole numbers only,
+    and these totals are floats.
+    """
+    return heapq.nlargest(n, totals.items(), key=itemgetter(1))
 
 
 class GraphNode(BaseModel):
@@ -63,8 +75,8 @@ async def get_user_graph(
         return UserGraphResponse(nodes=[], edges=[], meta={"total_concepts": 0})
 
     # Aggregate weight and mention count per concept name
-    concept_weights: Counter = Counter()
-    concept_mentions: Counter = Counter()
+    concept_weights: defaultdict[str, float] = defaultdict(float)
+    concept_mentions: Counter[str] = Counter()
     for c in concepts:
         concept_weights[c.concept] += c.weight
         concept_mentions[c.concept] += 1
@@ -74,7 +86,7 @@ async def get_user_graph(
     # Top N by aggregated weight
     top_concepts = {
         name: concept_weights[name]
-        for name, _ in concept_weights.most_common(limit)
+        for name, _ in _top_by_weight(concept_weights, limit)
     }
 
     nodes = [
@@ -152,14 +164,14 @@ async def get_user_velocity(
     if total_papers == 0:
         return []
 
-    weight_sum: Counter = Counter()
+    weight_sum: defaultdict[str, float] = defaultdict(float)
     paper_set: dict[str, set] = {}
     for c in concepts:
         weight_sum[c.concept] += c.weight
         paper_set.setdefault(c.concept, set()).add(str(c.paper_id))
 
     result = []
-    for concept, agg_weight in weight_sum.most_common(200):
+    for concept, agg_weight in _top_by_weight(weight_sum, 200):
         coverage = len(paper_set[concept]) / total_papers
         # Map to range similar to global velocity scores
         velocity = round(agg_weight * 1000, 1)
@@ -257,24 +269,24 @@ async def user_predict(
     ).scalars().all()
 
     # Build aggregated concept weights
-    weight_sum: Counter = Counter()
+    weight_sum: defaultdict[str, float] = defaultdict(float)
     for c in concepts:
         weight_sum[c.concept] += c.weight
 
     top_concepts_str = "\n".join(
         f"- {name}: {round(w, 4)}"
-        for name, w in weight_sum.most_common(20)
+        for name, w in _top_by_weight(weight_sum, 20)
     )
 
     # Top edges by weight
-    edge_weights: Counter = Counter()
+    edge_weights: defaultdict[tuple[str, ...], float] = defaultdict(float)
     for e in edges:
         key = tuple(sorted([e.source_concept, e.target_concept]))
         edge_weights[key] += e.weight
 
     top_edges_str = "\n".join(
         f"- {a} ↔ {b}: {round(w, 5)}"
-        for (a, b), w in edge_weights.most_common(15)
+        for (a, b), w in _top_by_weight(edge_weights, 15)
     )
 
     paper_names = [p.filename for p in papers]

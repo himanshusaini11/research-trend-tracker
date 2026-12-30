@@ -7,19 +7,14 @@ Prediction synthesizer is mocked (no real Ollama). All DB operations
 from __future__ import annotations
 
 import asyncio
-import sys
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # ---------------------------------------------------------------------------
 # Airflow stub
 # ---------------------------------------------------------------------------
-for _m in ("airflow", "airflow.operators", "airflow.operators.python"):
-    sys.modules.setdefault(_m, MagicMock())
+from tests.airflow_stub import install_airflow_stub
 
-_DAGS_DIR = str(Path(__file__).parent.parent.parent / "airflow" / "dags")
-if _DAGS_DIR not in sys.path:
-    sys.path.insert(0, _DAGS_DIR)
+install_airflow_stub()
 
 # ---------------------------------------------------------------------------
 # Normal imports

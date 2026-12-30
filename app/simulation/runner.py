@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,6 +81,7 @@ class SimulationRunner:
 
         confidences = [r.final_consensus for r in adoption_reports]
         avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+        overall: Literal["high", "medium", "low"]
         if avg_confidence >= 0.7:
             overall = "high"
         elif avg_confidence >= 0.4:

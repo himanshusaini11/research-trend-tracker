@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
 
 from app.services.rag import PaperResult
 from app.services.rag_prompt import build_prediction_prompt, build_search_summary_prompt

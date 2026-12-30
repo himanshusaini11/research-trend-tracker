@@ -98,6 +98,10 @@ def process_user_paper(self: Task, job_id: str) -> dict[str, Any]:
         pdf_path = paper.upload_path
 
         # ── 2. Extract text ──────────────────────────────────────────────────
+        # upload_path is NULL once a PDF is cleaned up. PyMuPDF opens None as an empty
+        # document, so this already failed with the same message a few lines below.
+        if pdf_path is None:
+            raise ValueError("PDF contains no extractable text")
         text = _extract_text(pdf_path)
         if not text.strip():
             raise ValueError("PDF contains no extractable text")

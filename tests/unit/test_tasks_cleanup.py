@@ -1,9 +1,7 @@
 """Unit tests for app/tasks/cleanup.py — all DB/filesystem calls mocked."""
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -67,6 +65,7 @@ def test_cleanup_expired_user_data_deletes_expired_user() -> None:
 
     assert result["deleted_users"] == 1
     assert result["deleted_files"] == 1
+    mock_unlink.assert_called_once_with(missing_ok=True)
     session.commit.assert_called_once()
 
 
@@ -174,6 +173,7 @@ def test_cleanup_stale_uploads_deletes_pdf() -> None:
         result = cleanup_stale_uploads()
 
     assert result == {"deleted_files": 1}
+    mock_unlink.assert_called_once_with(missing_ok=True)
     assert paper.upload_path is None
     session.commit.assert_called_once()
 
