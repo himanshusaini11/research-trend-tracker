@@ -6,20 +6,22 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  # Keep in step with infra/docker/Dockerfile.
+  UV_VERSION: "0.9.24"
+
 jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
+      # uv installs the Python version pinned in .python-version.
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Install dependencies
         run: uv sync --frozen
@@ -34,46 +36,150 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - uses: actions/checkout@v7.0.1
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Install dependencies
         run: uv sync --frozen
 
+      # tests/database is skipped here. The Database job runs it.
       - name: Run tests with coverage
         env:
           POSTGRES_PASSWORD: changeme
           JWT_SECRET: ci-test-secret
-        run: uv run pytest tests/ -v --cov=app --cov-fail-under=60
+        run: uv run pytest tests/ -v --cov=app --cov-fail-under=80
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-report
           path: .coverage
+          include-hidden-files: true
           retention-days: 7
+
+  database:
+    name: Database
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      # Compiles Apache AGE and pgvector, so the layers are cached between runs.
+      - name: Build the Postgres image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile.postgres
+          load: true
+          tags: rtt-postgres:ci
+          cache-from: type=gha,scope=postgres
+          cache-to: type=gha,scope=postgres,mode=max
+
+      - name: Start an empty database
+        run: |
+          docker run -d --name rtt-test-db -p 55432:5432 \
+            -e POSTGRES_USER=rtt_test \
+            -e POSTGRES_PASSWORD=ci-only \
+            -e POSTGRES_DB=rtt_test \
+            rtt-postgres:ci
+          # Checked over TCP: while the image sets itself up, it listens on a socket only.
+          for _ in $(seq 60); do
+            docker exec rtt-test-db pg_isready -h 127.0.0.1 -U rtt_test -d rtt_test && exit 0
+            sleep 1
+          done
+          docker logs rtt-test-db
+          exit 1
+
+      # Only this step points the app's own settings at a database.
+      - name: Run every migration
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "55432"
+          POSTGRES_USER: rtt_test
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: rtt_test
+          JWT_SECRET: ci-test-secret
+        run: |
+          uv run alembic upgrade head
+          uv run alembic current --check-heads
+
+      - name: Test the graph and vector search
+        env:
+          RTT_TEST_DATABASE_URL: postgresql+asyncpg://rtt_test:ci-only@localhost:55432/rtt_test
+          # The app does not import without these two. Port 1 makes them useless.
+          POSTGRES_PASSWORD: unused
+          JWT_SECRET: unused
+          POSTGRES_PORT: "1"
+          REDIS_PORT: "1"
+        run: uv run pytest tests/database -v --junitxml=database-tests.xml
+
+      - name: Fail if a database test was skipped
+        run: |
+          uv run python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse("database-tests.xml").getroot().find("testsuite")
+          ran, skipped = int(suite.get("tests")), int(suite.get("skipped"))
+          print(f"{ran} database tests, {skipped} skipped")
+          sys.exit(ran == 0 or skipped > 0)
+          PY
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Build image
+        run: docker build -t research-trend-tracker-frontend:${{ github.sha }} .
 
   build:
     name: Build Docker image
     runs-on: ubuntu-latest
     needs: [lint, test]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - name: Build image
         run: docker build -f infra/docker/Dockerfile -t research-trend-tracker:${{ github.sha }} .
 
+      # .env.params holds the model names, which have no default. Compose passes it as well.
       - name: Verify image starts
         run: |
           docker run --rm \
+            --env-file .env.params \
             -e POSTGRES_PASSWORD=changeme \
             -e JWT_SECRET=ci-test-secret \
             research-trend-tracker:${{ github.sha }} \
-            python -c "from app.core.config import settings; print('image OK')"
+            python -c "import app.main; print('image OK')"

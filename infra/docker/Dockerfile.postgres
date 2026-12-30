@@ -15,7 +15,9 @@ RUN apk add --no-cache --virtual .build-deps \
         clang \
         llvm
 
-# Clone Apache AGE for PG16 and compile, then pgvector
+# Clone Apache AGE for PG16 and compile, then pgvector.
+# OPTFLAGS="" stops pgvector from compiling for the exact CPU of the build machine. A
+# cached image could otherwise crash on a machine with a different CPU.
 RUN git clone --branch PG16/v1.6.0-rc0 --depth 1 \
         https://github.com/apache/age.git /tmp/age \
  && cd /tmp/age \
@@ -25,7 +27,7 @@ RUN git clone --branch PG16/v1.6.0-rc0 --depth 1 \
  && git clone --branch v0.8.0 --depth 1 \
         https://github.com/pgvector/pgvector.git /tmp/pgvector \
  && cd /tmp/pgvector \
- && make install \
+ && make install OPTFLAGS="" \
  && cd / \
  && rm -rf /tmp/pgvector
 
