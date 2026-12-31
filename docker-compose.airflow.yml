@@ -38,7 +38,9 @@ x-airflow-common: &airflow-common
     POSTGRES_USER: rtt
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
     POSTGRES_DB: rtt
-    JWT_SECRET: ${JWT_SECRET:?set it in .env}
+    # The app's settings need a JWT_SECRET, but no DAG task signs or reads a token. This
+    # fixed text replaces the real one from .env, which could sign an admin login.
+    JWT_SECRET: not-used-by-airflow
     # Make our app package importable
     PYTHONPATH: /opt/airflow
     # Install app deps at container startup (acceptable for dev)
