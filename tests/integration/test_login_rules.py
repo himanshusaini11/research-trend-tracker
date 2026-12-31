@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import re
 import socket
+import threading
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -17,8 +18,11 @@ import pytest
 import redis.asyncio as aioredis
 from httpx import AsyncClient, Response
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.api.deps import get_db
+from app.api.routers import auth as auth_router
 from app.core.cache import get_redis
 from app.core.config import settings
 from app.core.exceptions import RateLimitExceededError
@@ -33,6 +37,8 @@ _TOO_LONG = "x" * 73
 
 # The whole login must answer within this, whatever Redis does.
 _ANSWER_LIMIT_SECONDS = 2.0
+
+_PARALLEL_LOGINS = 20
 
 
 @pytest.fixture
@@ -240,6 +246,95 @@ async def test_parallel_guesses_do_not_get_past_the_limit(test_redis: Redis) -> 
     assert results.count(None) == 5
     assert sum(isinstance(r, RateLimitExceededError) for r in results) == 25
     assert await test_redis.ttl(await _only_key(test_redis)) > 0
+
+
+# ---------------------------------------------------------------------------
+# Many logins at once
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+async def accounts_every_session_sees(
+    test_db_engine: AsyncEngine,
+) -> AsyncGenerator[list[str], None]:
+    """Accounts that are committed, so that other database sessions see them. Deleted afterwards.
+
+    One hash serves them all. It has bcrypt's default cost, which is what registering gives
+    and what every password check then has to pay.
+    """
+    hashed = bcrypt.hashpw(_SHORT_PASSWORD.encode(), bcrypt.gensalt()).decode()
+    emails = [f"parallel-{number}@example.com" for number in range(_PARALLEL_LOGINS)]
+    sessions = async_sessionmaker(test_db_engine, expire_on_commit=False)
+    async with sessions() as session:
+        session.add_all([User(email=email, password_hash=hashed) for email in emails])
+        await session.commit()
+    try:
+        yield emails
+    finally:
+        async with sessions() as session:
+            await session.execute(delete(User).where(User.email.in_(emails)))
+            await session.commit()
+
+
+async def test_parallel_correct_logins_all_succeed(
+    test_client: AsyncClient,
+    test_redis: Redis,
+    test_db_engine: AsyncEngine,
+    accounts_every_session_sees: list[str],
+) -> None:
+    """The password check is slow on purpose. One login must not make the others wait for it."""
+    # test_client gives every request the same database session, which parallel requests
+    # can't share. Here each request gets its own, as in the running app.
+    sessions = async_sessionmaker(test_db_engine, expire_on_commit=False)
+
+    async def _one_session_per_request() -> AsyncGenerator[AsyncSession, None]:
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    app.dependency_overrides[get_db] = _one_session_per_request
+
+    responses = await asyncio.gather(
+        *(_login(test_client, email, _SHORT_PASSWORD) for email in accounts_every_session_sees)
+    )
+
+    assert [resp.status_code for resp in responses] == [200] * _PARALLEL_LOGINS
+    assert await test_redis.keys("*") == []  # no attempt is left counted
+
+
+async def test_slow_password_check_is_not_an_outage(
+    test_client: AsyncClient, known_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time limit is for Redis alone. A password check that takes longer is still a login."""
+    limit = 0.25
+    monkeypatch.setattr(settings, "login_redis_timeout_seconds", limit)
+    real_check = auth_router._verify_password
+
+    def _slow_check(password: str, hashed: str) -> bool:
+        time.sleep(2 * limit)
+        return real_check(password, hashed)
+
+    monkeypatch.setattr(auth_router, "_verify_password", _slow_check)
+
+    assert (await _login(test_client, _KNOWN, _SHORT_PASSWORD)).status_code == 200
+
+
+async def test_registering_hashes_the_password_off_the_event_loop(
+    test_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the event loop, one registration would hold up every other request, logins included."""
+    hashed_in: list[int] = []
+    real_hash = auth_router._hash_password
+
+    def _hash_and_note_the_thread(password: str) -> str:
+        hashed_in.append(threading.get_ident())
+        return real_hash(password)
+
+    monkeypatch.setattr(auth_router, "_hash_password", _hash_and_note_the_thread)
+
+    assert (await _register(test_client, "x" * 12)).status_code == 201
+
+    assert len(hashed_in) == 1
+    assert hashed_in[0] != threading.get_ident()  # this test runs on the event loop's thread
 
 
 # ---------------------------------------------------------------------------

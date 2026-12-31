@@ -118,7 +118,9 @@ async def register(
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
-    user = User(email=body.email, password_hash=_hash_password(body.password))
+    # bcrypt is slow on purpose. In a thread, so that other requests go on meanwhile.
+    password_hash = await asyncio.to_thread(_hash_password, body.password)
+    user = User(email=body.email, password_hash=password_hash)
     db.add(user)
     await db.flush()  # populate user.id before encoding
 
@@ -127,16 +129,27 @@ async def register(
 
 
 async def _authenticate(body: LoginRequest, db: AsyncSession, limiter: LoginLimiter) -> User:
-    """Return the user, or raise a typed error. Counts the attempt before the check."""
-    await limiter.count_attempt(body.email)
+    """Return the user, or raise a typed error. Counts the attempt before the check.
+
+    Each of the two Redis calls has its own time limit, and raises TimeoutError past it. A
+    Redis that accepts the connection and then stays silent would otherwise hang the login.
+    The password check between them has no limit: it is slow on purpose, and when many
+    logins arrive together it waits for a free thread.
+    """
+    async with asyncio.timeout(settings.login_redis_timeout_seconds):
+        await limiter.count_attempt(body.email)
 
     user = (
         await db.execute(select(User).where(User.email == body.email))
     ).scalar_one_or_none()
-    if not user or not _verify_password(body.password, user.password_hash):
+    # bcrypt is slow on purpose. In a thread, so that other requests go on meanwhile.
+    if not user or not await asyncio.to_thread(
+        _verify_password, body.password, user.password_hash
+    ):
         raise AuthenticationError("Invalid email or password")
 
-    await limiter.clear(body.email)
+    async with asyncio.timeout(settings.login_redis_timeout_seconds):
+        await limiter.clear(body.email)
     return user
 
 
@@ -149,12 +162,10 @@ async def login(
     """Authenticate with email + password and return a JWT access token (24 h expiry).
 
     Too many failed logins block the email for a while: 429, with a Retry-After header.
+    When Redis fails or does not answer in time, nobody can log in: 503.
     """
     try:
-        # One limit around all of it, both Redis calls included. A Redis that accepts the
-        # connection and then stays silent would otherwise hang the login.
-        async with asyncio.timeout(settings.login_timeout_seconds):
-            user = await _authenticate(body, db, limiter)
+        user = await _authenticate(body, db, limiter)
     except AuthenticationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=exc.message

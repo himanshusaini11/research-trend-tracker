@@ -22,7 +22,7 @@ class LoginLimiter:
     An attempt is counted before the password is checked. Counting afterwards would let
     parallel guesses through before the first of them is recorded.
 
-    It sets no timeout of its own: the caller puts one around the whole login.
+    It sets no timeout of its own: the caller puts one around each call.
     """
 
     def __init__(self, redis: Redis) -> None:  # type: ignore[type-arg]

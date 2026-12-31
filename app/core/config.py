@@ -74,7 +74,9 @@ class Settings(BaseSettings):
     password_max_bytes: int = Field(default=72, le=72, description="bcrypt reads no more than 72")
     login_max_failures: int = 5       # per email, before the block
     login_window_seconds: int = 900   # from the first failure to the end of the block
-    login_timeout_seconds: float = 1.5  # the whole login, so it answers within 2 s
+    # A login calls Redis twice. Each call gets this long, and past it the login answers
+    # 503. Two of them stay below the 2 s in which a Redis that is down must be reported.
+    login_redis_timeout_seconds: float = 0.75
 
     # -------------------------------------------------------------------------
     # API keys (alternative auth)

@@ -1,6 +1,6 @@
 [run]
 source = app
-concurrency = greenlet
+concurrency = greenlet,thread
 
 [report]
 omit =
