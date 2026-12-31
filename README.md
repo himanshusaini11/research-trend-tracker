@@ -207,7 +207,7 @@ User PDF → Celery Worker → PyMuPDF + TF-IDF → UserConcepts
 | Observability | Prometheus | 3.17.0 | prometheus-fastapi-instrumentator |
 | Logging | structlog | ≥25.5.0 | JSON, request_id / module / duration |
 | Auth | python-jose + bcrypt | ≥3.5 / 4.x | JWT HS256, direct bcrypt |
-| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 681 tests; 91% coverage, CI gate 80% |
+| Testing | pytest + pytest-asyncio | ≥9.0 / 1.3 | 684 tests; 91% coverage, CI gate 80% |
 | Dashboard | Streamlit + Plotly | ≥1.55 / 6.6 | Dark theme, auto-auth |
 | Package mgmt | uv | — | Always use `uv`, never `pip` |
 
@@ -272,6 +272,9 @@ npm run dev
 ```
 
 ### 5. Backfill papers and build the knowledge graph
+
+Use a new terminal in the repository root for this step, because step 4 left the last one in
+`frontend/` with `npm run dev` running.
 
 Run these four in this order. The first one asks for a small set on purpose: one category over
 eight whole weeks, 281 papers. Velocity compares whole weeks, so a few days of papers give none.
@@ -491,7 +494,7 @@ research-trend-tracker/
 uv run pytest tests/unit -v                       # fast; a few need Docker (488 tests)
 uv run pytest tests/integration -v                # requires Docker (testcontainers)
 uv run pytest tests/ --cov=app --cov-report=term-missing
-# 91% coverage (681 tests, 3 of them skipped without a test database); CI gate is --cov-fail-under=80
+# 91% coverage (684 tests, 3 of them skipped without a test database); CI gate is --cov-fail-under=80
 ```
 
 ---
