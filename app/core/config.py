@@ -25,7 +25,9 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_user: str = "rtt"
-    postgres_password: str = Field(..., description="PostgreSQL password — required")
+    postgres_password: str = Field(
+        ..., min_length=1, description="PostgreSQL password — required, never blank"
+    )
     postgres_db: str = "rtt"
 
     @property
@@ -59,9 +61,22 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # JWT
     # -------------------------------------------------------------------------
-    jwt_secret: str = Field(..., description="JWT signing secret — required")
+    jwt_secret: str = Field(
+        ..., min_length=1, description="JWT signing secret — required, never blank"
+    )
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
+
+    # -------------------------------------------------------------------------
+    # Passwords and failed logins
+    # -------------------------------------------------------------------------
+    password_min_length: int = 12  # characters, checked when registering only
+    password_max_bytes: int = Field(default=72, le=72, description="bcrypt reads no more than 72")
+    login_max_failures: int = 5       # per email, before the block
+    login_window_seconds: int = 900   # from the first failure to the end of the block
+    # A login calls Redis twice. Each call gets this long, and past it the login answers
+    # 503. Two of them stay below the 2 s in which a Redis that is down must be reported.
+    login_redis_timeout_seconds: float = 0.75
 
     # -------------------------------------------------------------------------
     # API keys (alternative auth)

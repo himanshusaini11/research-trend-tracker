@@ -44,6 +44,10 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
+// The API enforces the same two limits, in app/core/config.py.
+const MIN_PASSWORD_CHARACTERS = 12
+const MAX_PASSWORD_BYTES      = 72
+
 const emit   = defineEmits(['close'])
 const router = useRouter()
 const auth   = useAuthStore()
@@ -59,12 +63,28 @@ function toggle() {
   errorMsg.value   = ''
 }
 
+function newPasswordProblem(value) {
+  if ([...value].length < MIN_PASSWORD_CHARACTERS) {
+    return `Use a password of at least ${MIN_PASSWORD_CHARACTERS} characters.`
+  }
+  if (new TextEncoder().encode(value).length > MAX_PASSWORD_BYTES) {
+    return `This password is too long. The limit is ${MAX_PASSWORD_BYTES} bytes: a plain letter or digit takes one, other characters take more.`
+  }
+  return ''
+}
+
 async function submit() {
   errorMsg.value = ''
 
   if (!email.value.trim() || !password.value.trim()) {
     errorMsg.value = 'Email and password are required.'
     return
+  }
+
+  // Only for a new account. Older accounts may have a shorter password.
+  if (isRegister.value) {
+    errorMsg.value = newPasswordProblem(password.value)
+    if (errorMsg.value) return
   }
 
   loading.value = true

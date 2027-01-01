@@ -28,6 +28,15 @@ class AuthenticationError(AppError):
 class RateLimitExceededError(AppError):
     """Raised when a client exceeds the configured rate limit."""
 
+    def __init__(
+        self,
+        message: str,
+        detail: str | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        super().__init__(message, detail)
+        self.retry_after_seconds = retry_after_seconds
+
 
 class DatabaseError(AppError):
     """Raised when a database operation fails unexpectedly."""

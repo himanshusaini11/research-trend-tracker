@@ -17,7 +17,7 @@ from app.core.security import create_access_token
 async def test_register_success(test_client: AsyncClient) -> None:
     resp = await test_client.post(
         "/api/auth/register",
-        json={"email": "newuser@example.com", "password": "secret123"},
+        json={"email": "newuser@example.com", "password": "a-long-enough-secret"},
     )
     assert resp.status_code == 201
     body = resp.json()
@@ -26,7 +26,7 @@ async def test_register_success(test_client: AsyncClient) -> None:
 
 
 async def test_register_duplicate_email(test_client: AsyncClient) -> None:
-    payload = {"email": "dup@example.com", "password": "pass"}
+    payload = {"email": "dup@example.com", "password": "a-long-enough-secret"}
     await test_client.post("/api/auth/register", json=payload)
     resp = await test_client.post("/api/auth/register", json=payload)
     assert resp.status_code == 409
@@ -36,7 +36,7 @@ async def test_register_duplicate_email(test_client: AsyncClient) -> None:
 async def test_register_returns_valid_jwt(test_client: AsyncClient) -> None:
     resp = await test_client.post(
         "/api/auth/register",
-        json={"email": "jwtcheck@example.com", "password": "password"},
+        json={"email": "jwtcheck@example.com", "password": "a-long-enough-secret"},
     )
     assert resp.status_code == 201
     token = resp.json()["access_token"]
@@ -60,7 +60,7 @@ async def test_login_success(test_client: AsyncClient) -> None:
 
 async def test_login_wrong_password(test_client: AsyncClient) -> None:
     email = "wrongpass@example.com"
-    await test_client.post("/api/auth/register", json={"email": email, "password": "correct"})
+    await test_client.post("/api/auth/register", json={"email": email, "password": "the-correct-password"})
 
     resp = await test_client.post("/api/auth/login", json={"email": email, "password": "wrong"})
     assert resp.status_code == 401

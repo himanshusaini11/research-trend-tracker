@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+import redis.asyncio as aioredis
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
 
 from app.api.deps import get_db, get_rate_limiter
+from app.core.cache import get_redis
 from app.core.models import Base
 from app.core.security import create_access_token
 from app.ingestion.schemas import ArxivPaper
@@ -46,7 +50,26 @@ async def test_db(test_db_engine) -> AsyncGenerator[AsyncSession, None]:
 
 
 # ---------------------------------------------------------------------------
-# HTTP test client — overrides get_db and get_rate_limiter
+# Redis — session-scoped container, emptied after every test
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="session")
+def test_redis_address() -> Iterator[tuple[str, int]]:
+    with RedisContainer("redis:7-alpine") as container:
+        yield container.get_container_host_ip(), int(container.get_exposed_port(6379))
+
+
+@pytest_asyncio.fixture(scope="function")
+async def test_redis(test_redis_address: tuple[str, int]) -> AsyncGenerator[Redis, None]:
+    host, port = test_redis_address
+    client = aioredis.from_url(f"redis://{host}:{port}/0", decode_responses=True)
+    yield client
+    await client.flushdb()
+    await client.aclose()
+
+
+# ---------------------------------------------------------------------------
+# HTTP test client — overrides get_db, get_redis and get_rate_limiter
 # ---------------------------------------------------------------------------
 
 class _AlwaysAllow:
@@ -55,14 +78,21 @@ class _AlwaysAllow:
 
 
 @pytest_asyncio.fixture(scope="function")
-async def test_client(test_db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+async def test_client(
+    test_db: AsyncSession, test_redis: Redis
+) -> AsyncGenerator[AsyncClient, None]:
     async def _override_db() -> AsyncGenerator[AsyncSession, None]:
         yield test_db
+
+    # Without this, login would count its attempts in whatever Redis the settings name.
+    async def _override_redis() -> AsyncGenerator[Redis, None]:
+        yield test_redis
 
     async def _override_rate_limiter() -> _AlwaysAllow:
         return _AlwaysAllow()
 
     app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_redis] = _override_redis
     app.dependency_overrides[get_rate_limiter] = _override_rate_limiter
 
     async with AsyncClient(

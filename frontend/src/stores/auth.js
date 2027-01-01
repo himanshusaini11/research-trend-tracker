@@ -2,6 +2,14 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { jwtDecode } from 'jwt-decode'
 
+// The API answers with a sentence, or with a list when a field is malformed (422). The list
+// is for programs, so show a sentence instead.
+function errorText(e, fallback) {
+  const detail = e.response?.data?.detail
+  if (Array.isArray(detail)) return 'Check the email and password, then try again.'
+  return detail ?? fallback
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem('rtt_token') || '')
   const user  = ref(null)
@@ -71,7 +79,7 @@ export const useAuthStore = defineStore('auth', () => {
       setToken(data.access_token)
       return null
     } catch (e) {
-      return e.response?.data?.detail ?? 'Login failed'
+      return errorText(e, 'Login failed')
     }
   }
 
@@ -82,7 +90,7 @@ export const useAuthStore = defineStore('auth', () => {
       setToken(data.access_token)
       return null
     } catch (e) {
-      return e.response?.data?.detail ?? 'Registration failed'
+      return errorText(e, 'Registration failed')
     }
   }
 

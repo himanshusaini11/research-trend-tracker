@@ -23,7 +23,7 @@ Needs Docker, Python 3.12, `uv`, Node, and Ollama running on the host.
 
 ```bash
 uv sync                                       # installs Python 3.12, pinned in .python-version
-cp .env.example .env                          # then set POSTGRES_PASSWORD=changeme, as compose does (H10)
+cp .env.example .env                          # then set POSTGRES_PASSWORD and JWT_SECRET; it shows how
 docker compose up -d postgres redis           # the first build compiles Apache AGE and pgvector
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload          # http://localhost:8000/docs
@@ -31,19 +31,21 @@ uv run celery -A app.celery_app worker --concurrency=2   # uploads and ARIS need
 cd frontend && npm ci && npm run dev          # http://localhost:5173
 ```
 
-MCP server: `uv run python -c "from app.mcp_server.server import mcp; mcp.run()"`. The README's
-`python -m app.mcp_server.server` starts, but offers no tools (H17).
+MCP server: `uv run python -m app.mcp_server.server`.
 
 To fill the graph, order matters: extract, rebuild the concept tables, then score. On a small
 new database only:
 
 ```bash
-uv run python scripts/backfill_historical.py --start-date 2024-10-01 --end-date 2024-12-31 \
-  --categories cs.CL,cs.AI --no-semantic
-uv run python scripts/run_graph_pipeline.py --limit 50 --skip-analysis --skip-prediction
-uv run python scripts/rebuild_concept_graph.py      # the README leaves this out (H3)
-uv run python scripts/run_graph_pipeline.py --skip-extraction
+uv run python scripts/backfill_historical.py --start-date 2024-11-04 --end-date 2024-12-30 \
+  --categories cs.NE --no-semantic
+uv run python scripts/run_graph_pipeline.py --skip-analysis --skip-prediction
+uv run python scripts/rebuild_concept_graph.py --min-mentions 2    # the full corpus uses 10
+uv run python scripts/run_graph_pipeline.py --skip-extraction --skip-prediction
 ```
+
+Don't shorten this with `--limit`. It takes the papers stored first, which are the newest, and
+velocity needs several whole weeks.
 
 ## Test it
 
@@ -145,7 +147,7 @@ except concept chat, which calls Ollama from the browser (M3).
 
 - `qwen3.5:27b` writes reports, summaries and chat. `gemma4:e4b` runs ARIS and extraction, for speed.
 - Existing pages get repairs and restyling only. The one new page is "System status", with real data.
-- Vue stays. Streamlit, Grafana and API key login are being removed (D-13, M4, H5).
+- Vue stays. Grafana is gone (M4). Streamlit and API key login are being removed (D-13, H5).
 - For design work, use the `unslop` skill. Use `hallmark` only to audit a finished page. **RTT shows
   real data only**, which overrides any skill that suggests plausible numbers.
 - The app is called "Research Trend Tracker" everywhere, not "Aletheia" (D-11).
